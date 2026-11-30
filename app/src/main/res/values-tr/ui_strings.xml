@@ -1125,13 +1125,6 @@ Değişiklikleri uygulamak için WhatsApp yeniden başlatılsın mı?"</string>
     <string name="waex_ui_whatsapp_stopped_unexpectedly_while_wa" formatted="false">"WhatsApp WaEnhancer X etkinken beklenmedik bir şekilde durdu. Ayrıntıları kopyalayın ve bu yapıyı yapan kişiye gönderin."</string>
     <string name="waex_ui_call_recording_log" formatted="false">"Çağrı kayıt günlüğü"</string>
     <string name="waex_ui_steps_and_errors_only_phone_numbers_an" formatted="false">"Yalnızca adımlar ve hatalar. Telefon numaraları ve ses hiçbir zaman günlüğe kaydedilmez."</string>
-    <string name="waex_ui_network_unreachable_message" formatted="false">"WAEX hizmete ulaşamadı. Bağlantınızı kontrol edip tekrar deneyin."</string>
-    <string name="waex_ui_network_timeout_message" formatted="false">"Talep çok uzun sürdü. Bağlantınızı kontrol edip tekrar deneyin."</string>
-    <string name="waex_ui_github_rate_limited" formatted="false">"GitHub Oran Sınırı Aşıldı"</string>
-    <string name="waex_ui_github_rate_limited_desc" formatted="false">"GitHub API sınırına ulaşıldı. Yenilemek için çekin veya birkaç dakika sonra tekrar deneyin."</string>
-    <string name="waex_ui_native_igstatus" formatted="false">"Yerel IG Durumu"</string>
-    <string name="waex_ui_show_as_deleted" formatted="false">"Silinmiş Mesaj Olarak Göster"</string>
-    <string name="waex_ui_show_as_deleted_desc" formatted="false">"WhatsApp'nin yerel silinmiş mesaj düzenini kullanarak silinmiş mesajları görüntüleyin"</string>
     <string name="waex_ui_tile_applies_after_call" formatted="false">"Çağrıdan sonra WhatsApp yeniden başlatıldığında uygulanır"</string>
     <string name="waex_ui_tile_applies_on_next_open" formatted="false">"WhatsApp'yi bir sonraki açışınızda geçerli olur"</string>
     <string name="waex_ui_quick_replies" formatted="false">"Hızlı yanıtlar"</string>
