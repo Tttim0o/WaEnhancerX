@@ -323,9 +323,7 @@
     <string name="diag_hma_checking">जाँच हो रही है…</string>
     <string name="diag_hma_sheet_title">ऐप आइसोलेशन डायग्नोस्टिक्स</string>
     <string name="diag_hma_sheet_desc">Hide My Applist आइसोलेशन नियमों का विवरण जो लक्ष्य पैकेज और मॉड्यूल दृश्यता को प्रभावित करते हैं।</string>
-    <string name="diag_hma_active_targets">कॉन्फ़िगर किए गए लक्ष्य</string>
-    <string name="diag_hma_inactive_targets">अन्य लक्ष्य</string>
-    <string name="diag_hma_btn_fix">ठीक करें</string>
+    <string name="diag_btn_fix">ठीक करें</string>
     <string name="diag_hma_fix_title">ऐप आइसोलेशन ठीक करें</string>
     <string name="diag_hma_fix_message">यह %1$s से मॉड्यूल ब्लॉकिंग नियमों और प्रीसेट को हटाने के लिए Hide My Applist कॉन्फ़िगरेशन को अपडेट करेगा।</string>
     <string name="diag_hma_fix_success">ऐप आइसोलेशन नियम सफलतापूर्वक अपडेट किए गए</string>
@@ -439,4 +437,13 @@
     <string name="config_mode_per_target_app_desc">"प्रत्येक लक्ष्य ऐप के लिए सुविधाओं और प्राथमिकताओं को स्वतंत्र रूप से अनुकूलित करें।"</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp व्यवसाय"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">GitHub अनुरोध सीमा समाप्त हो गई</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">GitHub API सीमा समाप्त हो गई। ताज़ा करने के लिए नीचे खींचें या कुछ मिनटों बाद पुनः प्रयास करें।</string>
+    <string name="waex_ui_native_igstatus" formatted="false">Native IGStatus</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">अनुरोध में बहुत अधिक समय लगा। अपना कनेक्शन जांचें और पुनः प्रयास करें।</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">WAEX सेवा तक नहीं पहुंच सका। अपना कनेक्शन जांचें और पुनः प्रयास करें।</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">हटाए गए संदेश के रूप में दिखाएं</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">हटाए गए संदेशों को WhatsApp के मूल लेआउट के साथ प्रदर्शित करें</string>
 </resources>

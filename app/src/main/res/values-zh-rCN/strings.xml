@@ -323,9 +323,7 @@
     <string name="diag_hma_checking">正在检查…</string>
     <string name="diag_hma_sheet_title">应用隔离诊断</string>
     <string name="diag_hma_sheet_desc">影响目标软件包和模块可见性的 Hide My Applist 隔离规则概览。</string>
-    <string name="diag_hma_active_targets">已配置目标</string>
-    <string name="diag_hma_inactive_targets">其他目标</string>
-    <string name="diag_hma_btn_fix">修复</string>
+    <string name="diag_btn_fix">修复</string>
     <string name="diag_hma_fix_title">修复应用隔离</string>
     <string name="diag_hma_fix_message">这将更新 Hide My Applist 配置，从 %1$s 中移除模块阻止规则和预设，确保 WaEnhancerX 正常运行。</string>
     <string name="diag_hma_fix_success">应用隔离规则更新成功</string>
@@ -439,4 +437,13 @@
     <string name="config_mode_per_target_app_desc">"为每个目标应用程序独立定制功能和首选项。"</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp 业务"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">超出 GitHub 请求速率限制</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">已达到 GitHub API 限制。下拉刷新或几分钟后重试。</string>
+    <string name="waex_ui_native_igstatus" formatted="false">原生 IGStatus</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">请求超时。请检查网络连接后重试。</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">WAEX 无法连接到服务。请检查网络连接后重试。</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">显示为已删除消息</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">使用 WhatsApp 原生已删除消息样式显示已删除的消息</string>
 </resources>

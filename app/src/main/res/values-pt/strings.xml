@@ -323,9 +323,7 @@
     <string name="diag_hma_checking">Verificando…</string>
     <string name="diag_hma_sheet_title">Diagnóstico de Isolamento de Apps</string>
     <string name="diag_hma_sheet_desc">Visão geral das regras de isolamento do Hide My Applist que afetam os pacotes de destino e a visibilidade do módulo.</string>
-    <string name="diag_hma_active_targets">Alvos configurados</string>
-    <string name="diag_hma_inactive_targets">Outros alvos</string>
-    <string name="diag_hma_btn_fix">Corrigir</string>
+    <string name="diag_btn_fix">Corrigir</string>
     <string name="diag_hma_fix_title">Corrigir Isolamento de Apps</string>
     <string name="diag_hma_fix_message">Isso atualizará a configuração do Hide My Applist para remover regras de bloqueio do módulo e predefinições de %1$s.</string>
     <string name="diag_hma_fix_success">Regras de isolamento atualizadas com sucesso</string>
@@ -439,4 +437,13 @@
     <string name="config_mode_per_target_app_desc">"Personalize recursos e preferências de forma independente para cada aplicativo de destino."</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp Negócios"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">Limite de requisições do GitHub excedido</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">Limite da API do GitHub atingido. Deslize para atualizar ou tente novamente em alguns minutos.</string>
+    <string name="waex_ui_native_igstatus" formatted="false">IGStatus nativo</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">A solicitação demorou muito. Verifique sua conexão e tente novamente.</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">O WAEX não conseguiu se conectar ao serviço. Verifique sua conexão e tente novamente.</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">Mostrar como mensagem apagada</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">Exibir mensagens apagadas usando o layout nativo do WhatsApp para mensagens apagadas</string>
 </resources>

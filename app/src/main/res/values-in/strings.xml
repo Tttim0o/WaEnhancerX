@@ -323,9 +323,7 @@
     <string name="diag_hma_checking">Memeriksa…</string>
     <string name="diag_hma_sheet_title">Diagnostik Isolasi Aplikasi</string>
     <string name="diag_hma_sheet_desc">Ikhtisar aturan isolasi Hide My Applist yang mempengaruhi paket target dan visibilitas modul.</string>
-    <string name="diag_hma_active_targets">Target Dikonfigurasi</string>
-    <string name="diag_hma_inactive_targets">Target Lainnya</string>
-    <string name="diag_hma_btn_fix">Perbaiki</string>
+    <string name="diag_btn_fix">Perbaiki</string>
     <string name="diag_hma_fix_title">Perbaiki Isolasi Aplikasi</string>
     <string name="diag_hma_fix_message">Ini akan memperbarui konfigurasi Hide My Applist untuk menghapus aturan pemblokiran modul dan preset dari %1$s.</string>
     <string name="diag_hma_fix_success">Aturan isolasi aplikasi berhasil diperbarui</string>
@@ -439,4 +437,13 @@
     <string name="config_mode_per_target_app_desc">"Sesuaikan fitur dan preferensi secara independen untuk setiap aplikasi target."</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp Bisnis"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">Batas Permintaan GitHub Terlampaui</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">Batas API GitHub tercapai. Tarik untuk menyegarkan atau coba lagi dalam beberapa menit.</string>
+    <string name="waex_ui_native_igstatus" formatted="false">IGStatus Asli</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">Permintaan memakan waktu terlalu lama. Periksa koneksi Anda dan coba lagi.</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">WAEX tidak dapat menjangkau layanan. Periksa koneksi Anda dan coba lagi.</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">Tampilkan sebagai Pesan Dihapus</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">Tampilkan pesan yang dihapus menggunakan tata letak pesan dihapus asli WhatsApp</string>
 </resources>

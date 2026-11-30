@@ -323,9 +323,7 @@
     <string name="diag_hma_checking">Проверка…</string>
     <string name="diag_hma_sheet_title">Диагностика изоляции приложений</string>
     <string name="diag_hma_sheet_desc">Обзор правил изоляции Hide My Applist, влияющих на целевые пакеты и видимость модуля.</string>
-    <string name="diag_hma_active_targets">Настроенные цели</string>
-    <string name="diag_hma_inactive_targets">Другие цели</string>
-    <string name="diag_hma_btn_fix">Исправить</string>
+    <string name="diag_btn_fix">Исправить</string>
     <string name="diag_hma_fix_title">Исправить изоляцию приложений</string>
     <string name="diag_hma_fix_message">Это обновит конфигурацию Hide My Applist для удаления правил блокировки модуля и пресетов для %1$s.</string>
     <string name="diag_hma_fix_success">Правила изоляции приложений успешно обновлены</string>
@@ -439,4 +437,13 @@
     <string name="config_mode_per_target_app_desc">"Настраивайте функции и настройки независимо для каждого целевого приложения."</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp Бизнес"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">Превышен лимит запросов GitHub</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">Достигнут лимит API GitHub. Потяните вниз для обновления или повторите попытку через несколько минут.</string>
+    <string name="waex_ui_native_igstatus" formatted="false">Нативный IGStatus</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">Время ожидания запроса истекло. Проверьте подключение и повторите попытку.</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">WAEX не удалось связаться со службой. Проверьте подключение и повторите попытку.</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">Показывать как удаленное сообщение</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">Отображать удаленные сообщения в нативном стиле WhatsApp для удаленных сообщений</string>
 </resources>
