@@ -70,7 +70,7 @@ fun WebAccessSection() {
 
     // With "Per Target App" settings this screen edits one app (WhatsApp or WhatsApp Business).
     val epoch = preferenceManager.targetEpoch
-    val target = preferenceManager.targetPackage
+    val target = preferenceManager.editedTargetPackage
     val packages = if (target in WebAdmin.PACKAGES) listOf(target!!) else WebAdmin.PACKAGES
     var enabled by remember(epoch) { mutableStateOf(preferenceManager.getBoolean(WebServerHook.PREF_KEY, false)) }
     var portText by remember(epoch) {
