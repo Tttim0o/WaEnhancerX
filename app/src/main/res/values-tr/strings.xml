@@ -323,9 +323,7 @@
     <string name="diag_hma_checking">Kontrol ediliyor…</string>
     <string name="diag_hma_sheet_title">Uygulama İzolasyon Tanılaması</string>
     <string name="diag_hma_sheet_desc">Hedef paketleri ve modül görünürlüğünü etkileyen Hide My Applist izolasyon kurallarına genel bakış.</string>
-    <string name="diag_hma_active_targets">Yapılandırılmış Hedefler</string>
-    <string name="diag_hma_inactive_targets">Diğer Hedefler</string>
-    <string name="diag_hma_btn_fix">Düzelt</string>
+    <string name="diag_btn_fix">Düzelt</string>
     <string name="diag_hma_fix_title">Uygulama İzolasyonunu Düzelt</string>
     <string name="diag_hma_fix_message">Bu işlem, %1$s için modül engelleme kurallarını ve ön ayarları kaldırmak üzere Hide My Applist yapılandırmasını güncelleyecektir.</string>
     <string name="diag_hma_fix_success">Uygulama izolasyon kuralları başarıyla güncellendi</string>
@@ -439,4 +437,13 @@
     <string name="config_mode_per_target_app_desc">"Her hedef uygulama için özellikleri ve tercihleri bağımsız olarak özelleştirin."</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp İşletme"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">GitHub İstek Sınırı Aşıldı</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">GitHub API sınırına ulaşıldı. Yenilemek için aşağı çekin veya birkaç dakika sonra tekrar deneyin.</string>
+    <string name="waex_ui_native_igstatus" formatted="false">Yerel IGStatus</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">İstek çok uzun sürdü. Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">WAEX hizmete ulaşamadı. Bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">Silinmiş Mesaj Olarak Göster</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">Silinen mesajları WhatsApp\'ın yerel silinmiş mesaj düzenini kullanarak görüntüleyin</string>
 </resources>

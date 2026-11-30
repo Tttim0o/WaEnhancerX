@@ -11,9 +11,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BRIDGE = ROOT / 'app/src/main/java/com/waenhancer/xposed/bridge/client/PreferenceBridgeClient.java'
+SCHEMA = ROOT / 'app/src/main/java/com/waenhancer/config/PreferenceSchema.java'
+HOOK_ERRORS = ROOT / 'app/src/main/java/com/waenhancer/xposed/utils/HookErrors.java'
 STUBS = {
     'androidx/annotation/NonNull.java': 'package androidx.annotation; public @interface NonNull {}',
     'androidx/annotation/Nullable.java': 'package androidx.annotation; public @interface Nullable {}',
+    'androidx/annotation/VisibleForTesting.java': 'package androidx.annotation; public @interface VisibleForTesting {}',
     'android/net/Uri.java': '''package android.net; public class Uri {
         public final String path; private Uri(String p) { path = p; }
         public static Uri parse(String p) { return new Uri(p); }
@@ -89,6 +92,14 @@ STUBS = {
         public abstract class Context {
             public Context getApplicationContext() { return this; }
             public abstract ContentResolver getContentResolver();
+            public abstract String getPackageName();
+        }''',
+    'com/waenhancer/config/PreferenceRestartTracker.java': '''package com.waenhancer.config;
+        public final class PreferenceRestartTracker {
+            private PreferenceRestartTracker() {}
+            public static final String NEED_RESTART = "need_restart";
+            public static final String PENDING_CHANGES = "pending_restart_changes";
+            public static final String SHOW_RESTART_SHEET = "show_restart_sheet";
         }''',
     'android/content/ContentResolver.java': '''package android.content;
         public abstract class ContentResolver {
@@ -102,17 +113,29 @@ STUBS = {
         public abstract class XSharedPreferences implements android.content.SharedPreferences {
             public void reload() {}
         }''',
+    # Count/cache behavior belongs to this fixture; the actual unstable-client
+    # lifecycle and AOSP Binder-death semantics are checked in provider_ipc_freezer.
+    'com/waenhancer/xposed/bridge/client/HookProviderIpc.java': '''package com.waenhancer.xposed.bridge.client;
+        public final class HookProviderIpc {
+            public static android.os.Bundle call(android.content.Context context, String method,
+                    String arg, android.os.Bundle extras) {
+                return context.getContentResolver().call(android.net.Uri.parse(
+                        "content://com.waenhancer.hookprovider"), method, arg, extras);
+            }
+        }''',
     'test/BridgeContract.java': r'''package test;
         import android.content.*;
         import android.net.Uri;
         import android.os.Bundle;
         import android.database.ContentObserver;
         import com.waenhancer.xposed.bridge.client.PreferenceBridgeClient;
+        import com.waenhancer.config.PreferenceSchema;
         import java.util.*;
         import java.util.concurrent.atomic.AtomicInteger;
         public final class BridgeContract {
             static class Resolver extends ContentResolver {
                 volatile boolean available = true;
+                String targetPackage = "com.whatsapp";
                 final Map<String,Object> db = Collections.synchronizedMap(new HashMap<>());
                 final List<ContentObserver> observers = new ArrayList<>();
                 final AtomicInteger batchCount = new AtomicInteger();
@@ -122,7 +145,26 @@ STUBS = {
                     if ("get_all_preferences".equals(method)) {
                         Bundle result = new Bundle(), values = new Bundle(), sets = new Bundle();
                         synchronized (db) {
-                            for (Map.Entry<String,Object> entry : db.entrySet()) {
+                            // Model the provider's caller-resolved, namespace-filtered wire
+                            // contract. The separate resolved-snapshot suite compiles the real
+                            // provider resolution and serialization rather than this double.
+                            Map<String,Object> snapshot = new HashMap<>(db);
+                            if ("Per Target App".equals(db.get("module_config_mode"))) {
+                                String prefix = targetPackage + ":";
+                                for (var entry : db.entrySet()) {
+                                    String key = entry.getKey();
+                                    if (key.startsWith(prefix) && !PreferenceSchema.isGlobalOnly(key.substring(prefix.length())))
+                                        snapshot.put(key.substring(prefix.length()), entry.getValue());
+                                }
+                                snapshot.put("need_restart", Boolean.TRUE.equals(db.get(prefix + "need_restart")));
+                                Object pending = db.get(prefix + "pending_restart_changes");
+                                if (pending instanceof Set<?>) snapshot.put("pending_restart_changes", pending);
+                                else snapshot.remove("pending_restart_changes");
+                            }
+                            snapshot.keySet().removeIf(key -> key.indexOf(':') > 0
+                                && Set.of("com.whatsapp", "com.whatsapp.w4b", "com.whatsapp.clone")
+                                    .contains(key.substring(0, key.indexOf(':'))));
+                            for (Map.Entry<String,Object> entry : snapshot.entrySet()) {
                                 String key = entry.getKey();
                                 Object val = entry.getValue();
                                 if (val instanceof String v) values.putString(key, v);
@@ -162,12 +204,16 @@ STUBS = {
                         for (ContentObserver observer : observers) observer.onChange(false);
                         Bundle result = new Bundle(); result.putBoolean("success", true); return result;
                     }
-                    return null;
+                    throw new AssertionError("Unexpected fake provider method: " + method);
                 }
             }
             static class Ctx extends Context {
                 final Resolver resolver = new Resolver();
+                final String targetPackage;
+                Ctx() { this("com.whatsapp"); }
+                Ctx(String targetPackage) { this.targetPackage = targetPackage; resolver.targetPackage = targetPackage; }
                 @Override public ContentResolver getContentResolver() { return resolver; }
+                @Override public String getPackageName() { return targetPackage; }
             }
             static void check(boolean expected, String message) {
                 if (!expected) throw new AssertionError(message);
@@ -187,8 +233,12 @@ STUBS = {
                 check(prefs.getInt("int_as_string", 0)==42, "numeric compatibility");
                 prefs.getStringSet("choices", null).clear();
                 check(prefs.getStringSet("choices", null).size()==2, "defensive string sets");
-                prefs.getAll().clear();
-                check(prefs.contains("choices"), "detached getAll result");
+                try {
+                    prefs.getAll().clear();
+                    throw new AssertionError("getAll exposed a mutable external snapshot");
+                } catch (UnsupportedOperationException expected) {
+                    check(prefs.contains("choices"), "read-only getAll changed the source cache");
+                }
                 AtomicInteger notifications = new AtomicInteger();
                 SharedPreferences.OnSharedPreferenceChangeListener listener = (p, key) -> notifications.incrementAndGet();
                 prefs.registerOnSharedPreferenceChangeListener(listener);
@@ -210,10 +260,47 @@ STUBS = {
                 check(!prefs.edit().putString("failure", "x").commit(), "IPC failure returns false");
                 check(!prefs.contains("failure"), "failed commit does not mutate cache");
                 check(notifications.get()==notificationsBefore, "listener unregister works");
+                // Per-target mode must select only this injected package's values.
+                Ctx normal = new Ctx("com.whatsapp");
+                normal.resolver.db.put("module_config_mode", "Per Target App");
+                normal.resolver.db.put("imagequality", false);
+                normal.resolver.db.put("com.whatsapp:imagequality", true);
+                normal.resolver.db.put("com.whatsapp.w4b:imagequality", false);
+                normal.resolver.db.put("need_restart", true);
+                normal.resolver.db.put("com.whatsapp:need_restart", true);
+                normal.resolver.db.put("com.whatsapp:pending_restart_changes", Set.of("imagequality"));
+                normal.resolver.db.put("com.whatsapp.w4b:need_restart", false);
+                PreferenceBridgeClient normalBridge = new PreferenceBridgeClient(normal, null);
+                check(normalBridge.getBoolean("imagequality", false), "personal package override not applied");
+                check(normalBridge.getBoolean("need_restart", false), "personal restart state not scoped");
+                check(normalBridge.getStringSet("pending_restart_changes", null).equals(Set.of("imagequality")),
+                    "personal pending restart set not scoped");
+                Ctx business = new Ctx("com.whatsapp.w4b");
+                business.resolver.db.putAll(normal.resolver.db);
+                PreferenceBridgeClient businessBridge = new PreferenceBridgeClient(business, null);
+                check(!businessBridge.getBoolean("imagequality", true), "Business package value crossed personal boundary");
+                check(!businessBridge.getBoolean("need_restart", true), "Business package inherited personal restart");
+                check(!businessBridge.contains("pending_restart_changes"),
+                    "Business package inherited personal pending restart set");
+                Ctx absent = new Ctx("com.whatsapp.clone");
+                absent.resolver.db.putAll(normal.resolver.db);
+                PreferenceBridgeClient absentBridge = new PreferenceBridgeClient(absent, null);
+                check(!absentBridge.getBoolean("imagequality", true), "unknown package lost universal fallback");
+                check(!absentBridge.getBoolean("need_restart", true), "unknown package inherited universal restart");
                 System.out.println("OK: hydration, type coercion, snapshots, set-copy, atomic edits, clear, remove, async apply, failure and listeners");
             }
         }''',
 }
+
+# The lightweight restart-tracker fixture contains only constants used by the
+# bridge. Fail if its values diverge from production; do not silently mock a
+# different restart namespace.
+restart_source = (ROOT / 'app/src/main/java/com/waenhancer/config/PreferenceRestartTracker.java').read_text()
+for name, value in (('NEED_RESTART', 'need_restart'),
+                    ('PENDING_CHANGES', 'pending_restart_changes'),
+                    ('SHOW_RESTART_SHEET', 'show_restart_sheet')):
+    if f'public static final String {name} = "{value}";' not in restart_source:
+        raise AssertionError(f'Bridge fixture restart constant does not match production: {name}')
 
 with tempfile.TemporaryDirectory(prefix='waex_test_') as path:
     out = Path(path)
@@ -223,5 +310,5 @@ with tempfile.TemporaryDirectory(prefix='waex_test_') as path:
         dest.write_text(content, encoding='utf-8')
     dest_classes = out / 'classes'
     dest_classes.mkdir()
-    subprocess.run(['javac', '-Xlint:unchecked', '-d', str(dest_classes), *map(str, out.rglob('*.java')), str(BRIDGE)], check=True)
+    subprocess.run(['javac', '-Xlint:unchecked', '-d', str(dest_classes), *map(str, out.rglob('*.java')), str(BRIDGE), str(SCHEMA), str(HOOK_ERRORS)], check=True)
     subprocess.run(['java', '-cp', str(dest_classes), 'test.BridgeContract'], check=True)

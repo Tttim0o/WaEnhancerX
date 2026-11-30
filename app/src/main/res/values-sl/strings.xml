@@ -333,9 +333,7 @@
     <string name="diag_hma_checking">Preverjanje …</string>
     <string name="diag_hma_sheet_title">Diagnostika izolacije aplikacij</string>
     <string name="diag_hma_sheet_desc">Pregled pravil izolacije Hide My Applist, ki vplivajo na ciljne pakete in vidnost modulov.</string>
-    <string name="diag_hma_active_targets">Konfigurirani cilji</string>
-    <string name="diag_hma_inactive_targets">Drugi cilji</string>
-    <string name="diag_hma_btn_fix">Popravek</string>
+    <string name="diag_btn_fix">Popravek</string>
     <string name="diag_hma_fix_title">Popravek izolacije aplikacij</string>
     <string name="diag_hma_fix_message">S tem se bo posodobila konfiguracija Hide My Applist, da se odstranijo pravila blokiranja modulov in prednastavitve iz %1$s, kar bo omogočilo pravilno delovanje WaEnhancerX-ja.</string>
     <string name="diag_hma_fix_success">Pravila izolacije aplikacij so bila uspešno posodobljena</string>
@@ -440,4 +438,13 @@
     <string name="config_mode_per_target_app_desc">"Prilagodite funkcije in nastavitve neodvisno za vsako ciljno aplikacijo."</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp Posel"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">Presežena omejitev zahtevkov GitHub</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">Dosežena je omejitev API-ja GitHub. Povlecite za osvežitev ali poskusite znova čez nekaj minut.</string>
+    <string name="waex_ui_native_igstatus" formatted="false">Izvorni IGStatus</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">Zahtevek je trajal predolgo. Preverite povezavo in poskusite znova.</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">WAEX ni mogel doseči storitve. Preverite povezavo in poskusite znova.</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">Prikaži kot izbrisano sporočilo</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">Prikaz izbrisanih sporočil z izvorno postavitvijo WhatsApp za izbrisana sporočila</string>
 </resources>

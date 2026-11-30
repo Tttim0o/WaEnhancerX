@@ -30,16 +30,19 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # Test versions sort above the release they are based on, so the in-app updater
-      # offers each new test build: 2.0.4 -> 2.0.4-test.<run>, versionCode 20400 -> 20400<run>.
+      # Test versions: <base>-test.<run>, e.g. 2.1.0-beta-1-test.70. The in-app updater reads the
+      # version name: any suffix other than nightly is the beta channel, ranked by its last
+      # number (the run), which must stay in 1..498. The Android versionCode only has to grow
+      # from build to build and stay above the old 2.0.x test codes (2060xxxx), hence 21000000 + run.
       - name: Test version
         id: version
         run: |
           set -euo pipefail
           base_name=$(grep -E '^VERSION_NAME=' gradle.properties | cut -d= -f2)
-          base_code=$(grep -E '^VERSION_CODE=' gradle.properties | cut -d= -f2)
-          echo "name=${base_name}-test.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          echo "code=$(( base_code * 1000 + GITHUB_RUN_NUMBER % 1000 ))" >> "$GITHUB_OUTPUT"
+          run=${GITHUB_RUN_NUMBER}
+          if [ "$run" -gt 498 ]; then echo "::error::run number $run is past the updater's beta slot range"; exit 1; fi
+          echo "name=${base_name}-test.${run}" >> "$GITHUB_OUTPUT"
+          echo "code=$(( 21000000 + run ))" >> "$GITHUB_OUTPUT"
 
       - name: Prepare signing key
         env:

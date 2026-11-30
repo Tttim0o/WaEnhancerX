@@ -323,9 +323,7 @@
     <string name="diag_hma_checking">چیک کیا جا رہا ہے…</string>
     <string name="diag_hma_sheet_title">ایپ آئسولیشن تشخیص</string>
     <string name="diag_hma_sheet_desc">ہائیڈ مائی ایپ لسٹ کے آئسولیشن قواعد کا جائزہ جو ہدف پیکیجز اور ماڈیول کی نمائش پر اثر انداز ہوتے ہیں۔</string>
-    <string name="diag_hma_active_targets">کنفیگرڈ اہداف</string>
-    <string name="diag_hma_inactive_targets">دیگر اہداف</string>
-    <string name="diag_hma_btn_fix">درست کریں</string>
+    <string name="diag_btn_fix">درست کریں</string>
     <string name="diag_hma_fix_title">ایپ آئسولیشن درست کریں</string>
     <string name="diag_hma_fix_message">یہ %1$s سے ماڈیول بلاکنگ کے قواعد اور پری سیٹس کو ہٹانے کے لیے Hide My Applist کی ترتیبات کو اپ ڈیٹ کرے گا۔</string>
     <string name="diag_hma_fix_success">ایپ آئسولیشن کے قواعد کامیابی سے اپ ڈیٹ ہو گئے</string>
@@ -439,4 +437,13 @@
     <string name="config_mode_per_target_app_desc">"ہر ٹارگٹ ایپ کے لیے فیچرز اور ترجیحات کو آزادانہ طور پر حسب ضرورت بنائیں۔"</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp کاروبار"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">GitHub کی درخواست کی حد ختم ہو گئی</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">GitHub API کی حد پوری ہو گئی۔ تازہ دم کرنے کے لیے نیچے کھینچیں یا چند منٹ بعد کوشش کریں۔</string>
+    <string name="waex_ui_native_igstatus" formatted="false">Native IGStatus</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">درخواست میں بہت زیادہ وقت لگا۔ اپنا انٹرنیٹ کنکشن چیک کریں اور دوبارہ کوشش کریں۔</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">WAEX سروس تک رسائی حاصل نہیں کر سکا۔ اپنا انٹرنیٹ کنکشن چیک کریں اور دوبارہ کوشش کریں۔</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">حذف شدہ پیغام کے طور پر دکھائیں</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">حذف شدہ پیغامات کو واٹس ایپ کے مقامی ڈیلیٹڈ میسج لے آؤٹ کے ساتھ دکھائیں</string>
 </resources>

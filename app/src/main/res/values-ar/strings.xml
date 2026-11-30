@@ -323,9 +323,7 @@
     <string name="diag_hma_checking">جاري الفحص…</string>
     <string name="diag_hma_sheet_title">تشخيص عزل التطبيقات</string>
     <string name="diag_hma_sheet_desc">نظرة عامة على قواعد عزل Hide My Applist التي تؤثر على حزم الأهداف وظهور الموديول.</string>
-    <string name="diag_hma_active_targets">الأهداف المكونة</string>
-    <string name="diag_hma_inactive_targets">أهداف أخرى</string>
-    <string name="diag_hma_btn_fix">إصلاح</string>
+    <string name="diag_btn_fix">إصلاح</string>
     <string name="diag_hma_fix_title">إصلاح عزل التطبيقات</string>
     <string name="diag_hma_fix_message">سيؤدي هذا إلى تعديل إعدادات Hide My Applist لإزالة قواعد حظر الموديول والإعدادات المسبقة من %1$s، مما يسمح لـ WaEnhancerX بالعمل بشكل صحيح.</string>
     <string name="diag_hma_fix_success">تم تحديث قواعد عزل التطبيقات بنجاح</string>
@@ -439,4 +437,13 @@
     <string name="config_mode_per_target_app_desc">"تخصيص الميزات والتفضيلات بشكل مستقل لكل تطبيق مستهدف."</string>
     <string name="target_whatsapp">"WhatsApp"</string>
     <string name="target_whatsapp_business">"WhatsApp الأعمال"</string>
+
+    <!-- WaEnhancerX 2.0.6 strings -->
+    <string name="waex_ui_github_rate_limited" formatted="false">تم تجاوز حد طلبات GitHub</string>
+    <string name="waex_ui_github_rate_limited_desc" formatted="false">تم الوصول إلى الحد الأقصى لواجهة برمجة تطبيقات GitHub. اسحب للتحديث أو أعد المحاولة بعد بضع دقائق.</string>
+    <string name="waex_ui_native_igstatus" formatted="false">IGStatus أصلي</string>
+    <string name="waex_ui_network_timeout_message" formatted="false">استغرق الطلب وقتاً طويلاً. تحقق من اتصالك وأعد المحاولة.</string>
+    <string name="waex_ui_network_unreachable_message" formatted="false">تعذر على WAEX الوصول إلى الخدمة. تحقق من اتصالك وأعد المحاولة.</string>
+    <string name="waex_ui_show_as_deleted" formatted="false">إظهار كرسالة محذوفة</string>
+    <string name="waex_ui_show_as_deleted_desc" formatted="false">عرض الرسائل المحذوفة باستخدام تصميم واتساب الأصلي للرسائل المحذوفة</string>
 </resources>

@@ -3,17 +3,18 @@ package com.waenhancer.xposed.features.media;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.media.MediaRecorder;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 
 import androidx.annotation.NonNull;
 
-import com.waenhancer.xposed.bridge.HookProvider;
+import com.waenhancer.xposed.bridge.client.HookProviderIpc;
 import com.waenhancer.xposed.core.BaseFeature;
 import com.waenhancer.xposed.core.devkit.DexSearchEngine;
 import com.waenhancer.utils.ContactNameResolver;
+import com.waenhancer.calls.RecordingOutputFiles;
+import com.waenhancer.xposed.utils.HookErrors;
 
 import org.luckypray.dexkit.query.FindClass;
 import org.luckypray.dexkit.query.enums.StringMatchType;
@@ -22,11 +23,8 @@ import org.luckypray.dexkit.result.ClassData;
 
 import java.io.FileDescriptor;
 import java.lang.ref.WeakReference;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -44,7 +42,6 @@ public final class CallRecordingHook extends BaseFeature {
     private static final String AUTO_START = "call_recording_auto_start";
     /** Show a record/stop button on the call screen. */
     private static final String BUTTON = "call_recording_button";
-    private static final Uri BRIDGE_URI = Uri.parse("content://" + HookProvider.AUTHORITY);
 
     private final AtomicBoolean recording = new AtomicBoolean(false);
     private final ScheduledThreadPoolExecutor worker = createWorker();
@@ -285,9 +282,8 @@ public final class CallRecordingHook extends BaseFeature {
         if (!recording.compareAndSet(false, true)) return;
         try {
             RecordingFormat format = RecordingFormat.from(prefs.getString("call_recording_format", "m4a"));
-            String timestamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
             Bundle request = new Bundle();
-            outputName = "WhatsApp_Call_" + timestamp + format.extension;
+            outputName = RecordingOutputFiles.newName(format.extension);
             request.putString("name", outputName);
             outputCallId = expected.callId;
             request.putString("call_id", expected.callId);
@@ -297,8 +293,8 @@ public final class CallRecordingHook extends BaseFeature {
             request.putString("direction", expected.direction);
             request.putString("target_package", context.getPackageName());
             request.putLong("started_at", expected.startedAt);
-            Bundle response = context.getContentResolver().call(
-                    BRIDGE_URI, "create_call_recording", null, request);
+            Bundle response = HookProviderIpc.call(context,
+                    "create_call_recording", null, request);
             if (response == null) throw new IllegalStateException("WAEX storage bridge unavailable (is the WAEX app installed and allowed to start?)");
             destination = Build.VERSION.SDK_INT >= 33
                     ? response.getParcelable("descriptor", ParcelFileDescriptor.class)
@@ -362,7 +358,7 @@ public final class CallRecordingHook extends BaseFeature {
             candidate.start();
             return candidate;
         } catch (Throwable error) {
-            try { candidate.release(); } catch (Throwable ignored) {}
+            try { candidate.release(); } catch (Throwable ignored) { HookErrors.swallowed("CallRecordingHook", ignored); }
             throw error;
         }
     }
@@ -404,22 +400,22 @@ public final class CallRecordingHook extends BaseFeature {
         MediaRecorder active = recorder;
         recorder = null;
         if (active == null) return;
-        if (stopFirst) try { active.stop(); } catch (Throwable ignored) {}
-        try { active.reset(); } catch (Throwable ignored) {}
-        try { active.release(); } catch (Throwable ignored) {}
+        if (stopFirst) try { active.stop(); } catch (Throwable ignored) { HookErrors.swallowed("CallRecordingHook", ignored); }
+        try { active.reset(); } catch (Throwable ignored) { HookErrors.swallowed("CallRecordingHook", ignored); }
+        try { active.release(); } catch (Throwable ignored) { HookErrors.swallowed("CallRecordingHook", ignored); }
     }
 
     private void closeDestination(boolean deleteInvalid) {
         ParcelFileDescriptor active = destination;
         destination = null;
-        try { if (active != null) active.close(); } catch (Throwable ignored) {}
+        try { if (active != null) active.close(); } catch (Throwable ignored) { HookErrors.swallowed("CallRecordingHook", ignored); }
         if (deleteInvalid && outputPath != null) {
             try {
                 Bundle request = new Bundle();
                 request.putString("name", outputName);
-                context.getContentResolver().call(
-                        BRIDGE_URI, "delete_call_recording", null, request);
-            } catch (Throwable ignored) {}
+                HookProviderIpc.call(context,
+                        "delete_call_recording", null, request);
+            } catch (Throwable ignored) { HookErrors.swallowed("CallRecordingHook", ignored); }
         }
         if (outputCallId != null) {
             try {
@@ -427,9 +423,9 @@ public final class CallRecordingHook extends BaseFeature {
                 request.putString("call_id", outputCallId);
                 request.putLong("ended_at", System.currentTimeMillis());
                 request.putBoolean("successful", !deleteInvalid);
-                context.getContentResolver().call(
-                        BRIDGE_URI, "finish_call_recording", null, request);
-            } catch (Throwable ignored) {}
+                HookProviderIpc.call(context,
+                        "finish_call_recording", null, request);
+            } catch (Throwable ignored) { HookErrors.swallowed("CallRecordingHook", ignored); }
         }
         outputPath = null;
         outputName = null;
@@ -545,7 +541,7 @@ public final class CallRecordingHook extends BaseFeature {
                     Bundle extras = new Bundle();
                     extras.putString("message", message);
                     extras.putString("source", "calls");
-                    context.getContentResolver().call(BRIDGE_URI, "transcription_log", null, extras);
+                    HookProviderIpc.call(context, "transcription_log", null, extras);
                 } catch (Throwable ignored) {
                     // Logging must never affect the call.
                 }
