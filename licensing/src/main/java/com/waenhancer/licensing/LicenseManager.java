@@ -10,6 +10,8 @@ public final class LicenseManager {
     public interface LicenseCallback {
         void onSuccess(String planName, String expiresAtStr, String tgUsername);
         void onError(String message);
+        default void onDeviceLimitReached(int linkedDevices, int deviceLimit) {}
+        default void onLoginExpired() {}
     }
 
     public interface UnlinkCallback {
@@ -37,6 +39,10 @@ public final class LicenseManager {
     }
 
     public static boolean isValidLicensePattern(String key) { return false; }
+
+    public static void activateWithSession(Context context, LicenseCallback callback) {
+        callback.onError("Licensing is not part of this test build.");
+    }
 
     public static void verifyLicense(Context context, String key, LicenseCallback callback) {
         callback.onError(UNAVAILABLE);
