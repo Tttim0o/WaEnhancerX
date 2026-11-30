@@ -1125,13 +1125,6 @@ WhatsApp neu starten, um die Änderungen zu übernehmen?"</string>
     <string name="waex_ui_whatsapp_stopped_unexpectedly_while_wa" formatted="false">"WhatsApp wurde unerwartet gestoppt, während WaEnhancer X aktiv war. Kopieren Sie die Details und senden Sie sie an denjenigen, der diesen Build erstellt hat."</string>
     <string name="waex_ui_call_recording_log" formatted="false">"Anrufaufzeichnungsprotokoll"</string>
     <string name="waex_ui_steps_and_errors_only_phone_numbers_an" formatted="false">"Nur Schritte und Fehler. Telefonnummern und Audiodaten werden niemals protokolliert."</string>
-    <string name="waex_ui_network_unreachable_message" formatted="false">"WAEX konnte den Dienst nicht erreichen. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut."</string>
-    <string name="waex_ui_network_timeout_message" formatted="false">"Die Anfrage hat zu lange gedauert. Überprüfen Sie Ihre Verbindung und versuchen Sie es erneut."</string>
-    <string name="waex_ui_github_rate_limited" formatted="false">"GitHub Ratenlimit überschritten"</string>
-    <string name="waex_ui_github_rate_limited_desc" formatted="false">"GitHub API Grenzwert erreicht. Ziehen Sie zum Aktualisieren oder versuchen Sie es in ein paar Minuten noch einmal."</string>
-    <string name="waex_ui_native_igstatus" formatted="false">"Nativer IGStatus"</string>
-    <string name="waex_ui_show_as_deleted" formatted="false">"Als gelöschte Nachricht anzeigen"</string>
-    <string name="waex_ui_show_as_deleted_desc" formatted="false">"Zeigen Sie gelöschte Nachrichten mit dem nativen Layout für gelöschte Nachrichten von WhatsApp an"</string>
     <string name="waex_ui_tile_applies_after_call" formatted="false">"Gilt nach dem Aufruf, wenn WhatsApp neu startet"</string>
     <string name="waex_ui_tile_applies_on_next_open" formatted="false">"Gilt beim nächsten Öffnen von WhatsApp"</string>
     <string name="waex_ui_quick_replies" formatted="false">"Schnelle Antworten"</string>
