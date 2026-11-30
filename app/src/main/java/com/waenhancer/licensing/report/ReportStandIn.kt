@@ -8,7 +8,11 @@ import android.content.Intent
 import android.net.Uri
 import java.io.File
 
-enum class IssueKind { BUG, ERROR, MALFUNCTION, FEATURE }
+enum class IssueKind(private val prefix: String) {
+    BUG("[Bug]"), ERROR("[Error]"), MALFUNCTION("[Malfunction]"), FEATURE("[Feature]");
+
+    fun prefixedTitle(title: String): String = "$prefix $title"
+}
 
 data class ReportHook(
     val name: String,
