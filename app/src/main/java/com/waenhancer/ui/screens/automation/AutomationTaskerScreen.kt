@@ -834,7 +834,7 @@ fun AutomationTaskerScreen(targetEpoch: Int = 0) {
                                             discoveryError = ""
                                             coroutineScope.launch {
                                                 val result = withContext(Dispatchers.IO) {
-                                                    runCatching { TranscriptionRequestHandler.listCustomModels(context.applicationContext, preferenceManager.targetPackage) }
+                                                    runCatching { TranscriptionRequestHandler.listCustomModels(context.applicationContext, preferenceManager.editedTargetPackage) }
                                                 }
                                                 discoveringModels = false
                                                 result.onSuccess {
@@ -940,7 +940,7 @@ fun AutomationTaskerScreen(targetEpoch: Int = 0) {
                                         connectionError = ""
                                         coroutineScope.launch {
                                             val error = withContext(Dispatchers.IO) {
-                                                TranscriptionRequestHandler.testConnection(context.applicationContext, preferenceManager.targetPackage)
+                                                TranscriptionRequestHandler.testConnection(context.applicationContext, preferenceManager.editedTargetPackage)
                                             }
                                             connectionStatus = if (error == null) "ok" else "fail"
                                             connectionError = error ?: ""

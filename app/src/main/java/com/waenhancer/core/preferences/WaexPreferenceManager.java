@@ -72,8 +72,8 @@ public final class WaexPreferenceManager implements CustomAbPropsStore {
         }
     }
 
-    /** The app whose settings are edited ("Per Target App" mode), or null. */
-    public String getTargetPackage() {
+    /** The app whose settings are edited ("Per Target App" mode), or null in universal mode. */
+    public String getEditedTargetPackage() {
         return PER_TARGET_MODE.equals(rawString(MODE_KEY, "Universal")) ? targetPackage : null;
     }
 
