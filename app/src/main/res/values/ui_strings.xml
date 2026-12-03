@@ -1359,4 +1359,47 @@
     <string name="waex_ui_bubble_preview_incoming" formatted="false">"Hey! Did you try the new colors?"</string>
     <string name="waex_ui_bubble_preview_outgoing" formatted="false">"Yes, looks great 😄"</string>
     <string name="waex_ui_customize_bubble_colors" formatted="false">"Customize Bubble Colors"</string>
+    <string name="waex_ui_call_button_look" formatted="false">"BUTTON ON THE CALL SCREEN"</string>
+    <string name="waex_ui_call_button_preview_hint" formatted="false">"Tap the button in the preview to see it recording."</string>
+    <string name="waex_ui_call_button_style" formatted="false">"Style"</string>
+    <string name="waex_ui_call_button_style_native" formatted="false">"Like WhatsApp"</string>
+    <string name="waex_ui_call_button_style_pill" formatted="false">"Pill"</string>
+    <string name="waex_ui_call_button_style_dot" formatted="false">"Small dot"</string>
+    <string name="waex_ui_call_button_position" formatted="false">"Position"</string>
+    <string name="waex_ui_pos_top_left" formatted="false">"Top left"</string>
+    <string name="waex_ui_pos_top_center" formatted="false">"Top"</string>
+    <string name="waex_ui_pos_top_right" formatted="false">"Top right"</string>
+    <string name="waex_ui_pos_bottom_left" formatted="false">"Bottom left"</string>
+    <string name="waex_ui_pos_bottom_right" formatted="false">"Bottom right"</string>
+    <string name="waex_ui_call_button_size" formatted="false">"Size"</string>
+    <string name="waex_ui_size_small" formatted="false">"Small"</string>
+    <string name="waex_ui_size_normal" formatted="false">"Normal"</string>
+    <string name="waex_ui_size_large" formatted="false">"Large"</string>
+    <string name="waex_ui_call_button_opacity" formatted="false">"Visibility"</string>
+    <string name="waex_ui_call_button_timer" formatted="false">"Show recording time"</string>
+    <string name="waex_ui_call_button_timer_desc" formatted="false">"A running timer with a blinking red dot."</string>
+    <string name="waex_ui_call_button_drag" formatted="false">"Move by dragging"</string>
+    <string name="waex_ui_call_button_drag_desc" formatted="false">"Drag the button anywhere on the call screen; it stays there for the next calls."</string>
+    <string name="waex_ui_call_button_haptics" formatted="false">"Vibrate on tap"</string>
+    <string name="waex_ui_call_button_haptics_desc" formatted="false">"A short tick when recording starts or stops."</string>
+    <string name="waex_ui_call_button_hold" formatted="false">"Hold to stop"</string>
+    <string name="waex_ui_call_button_hold_desc" formatted="false">"Prevents stopping a recording by an accidental tap."</string>
+    <string name="waex_ui_call_button_reset" formatted="false">"Put the button back in its corner"</string>
+    <string name="waex_ui_call_recording_behaviour" formatted="false">"RECORDING BEHAVIOUR"</string>
+    <string name="waex_ui_call_quality" formatted="false">"Quality"</string>
+    <string name="waex_ui_quality_low" formatted="false">"Small files"</string>
+    <string name="waex_ui_quality_normal" formatted="false">"Normal"</string>
+    <string name="waex_ui_quality_high" formatted="false">"High"</string>
+    <string name="waex_ui_call_auto_which" formatted="false">"Record by itself"</string>
+    <string name="waex_ui_calls_all" formatted="false">"All calls"</string>
+    <string name="waex_ui_calls_incoming" formatted="false">"Incoming"</string>
+    <string name="waex_ui_calls_outgoing" formatted="false">"Outgoing"</string>
+    <string name="waex_ui_call_start_after" formatted="false">"Start after the call connects"</string>
+    <string name="waex_ui_at_once" formatted="false">"At once"</string>
+    <string name="waex_ui_call_min_length" formatted="false">"Don\'t keep recordings shorter than"</string>
+    <string name="waex_ui_keep_all" formatted="false">"Keep all"</string>
+    <string name="waex_ui_call_saved_toast" formatted="false">"Say when a recording is saved"</string>
+    <string name="waex_ui_call_saved_toast_desc" formatted="false">"A short message with the length after the call."</string>
+    <string name="waex_ui_record_word" formatted="false">"Record"</string>
+    <string name="waex_ui_stop_word" formatted="false">"Stop"</string>
 </resources>

@@ -69,6 +69,12 @@ public class HookProvider extends ContentProvider {
         return null;
     }
 
+    private static File callRecordingsDirectory(Context context) {
+        File base = context.getExternalFilesDir(null);
+        if (base == null) base = context.getFilesDir();
+        return new File(base, "CallRecordings");
+    }
+
     @Nullable
     @Override
     public Bundle call(@NonNull String method, @Nullable String arg, @Nullable Bundle extras) {
@@ -215,6 +221,58 @@ public class HookProvider extends ContentProvider {
                 Bundle result = new Bundle();
                 result.putBoolean("deleted", deleted);
                 return result;
+            }
+
+            if ("list_call_recordings".equals(method)) {
+                // WAEX Web reads the caller's own finished recordings; never another app's.
+                String target = callerTarget(context, callerUid);
+                org.json.JSONArray list = new org.json.JSONArray();
+                if (target != null) {
+                    File directory = callRecordingsDirectory(context);
+                    for (CallRecordingRecord record : CallRecordingStore.get(context).all()) {
+                        if (!target.equals(record.getTargetPackage()) || !"completed".equals(record.getStatus())) continue;
+                        File file = new File(record.getRecordingPath());
+                        if (!file.isFile() || !directory.equals(file.getParentFile())) continue;
+                        try {
+                            org.json.JSONObject item = new org.json.JSONObject();
+                            item.put("name", file.getName());
+                            item.put("contact", record.getContactName());
+                            item.put("jid", record.getContactJid() == null ? org.json.JSONObject.NULL : record.getContactJid());
+                            item.put("direction", record.getDirection());
+                            item.put("startedAt", record.getStartedAt());
+                            item.put("endedAt", record.getEndedAt() == null ? org.json.JSONObject.NULL : record.getEndedAt());
+                            item.put("size", file.length());
+                            list.put(item);
+                        } catch (org.json.JSONException ignored) { /* skip this one */ }
+                        if (list.length() >= 1000) break;
+                    }
+                }
+                Bundle result = new Bundle();
+                result.putString("json", list.toString());
+                return result;
+            }
+
+            if ("open_call_recording".equals(method)) {
+                String target = callerTarget(context, callerUid);
+                String safeName = RecordingOutputFiles.safeName(extras == null ? "" : extras.getString("name", ""));
+                if (target == null || safeName == null) return null;
+                File file = new File(callRecordingsDirectory(context), safeName);
+                boolean owned = false;
+                for (CallRecordingRecord record : CallRecordingStore.get(context).all()) {
+                    if (target.equals(record.getTargetPackage()) && file.getAbsolutePath().equals(record.getRecordingPath())) {
+                        owned = true;
+                        break;
+                    }
+                }
+                if (!owned || !file.isFile()) return null;
+                try {
+                    Bundle result = new Bundle();
+                    result.putParcelable("descriptor", ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY));
+                    result.putLong("length", file.length());
+                    return result;
+                } catch (IOException ignored) {
+                    return null;
+                }
             }
 
             if ("theme_asset".equals(method)) {

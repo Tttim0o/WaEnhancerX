@@ -88,6 +88,14 @@ GET /api/statuses
 GET /api/status-media/<id>      the status picture or video (supports Range)
 GET /api/status-thumb/<id>      small JPEG preview
 
+Call recordings
+---------------
+GET /api/recordings
+    {"recordings":[{"name","contact","jid","direction","startedAt","endedAt","size"}]}   newest first
+    Recordings WAEX made of this WhatsApp's calls. 503 recordings_unavailable when the WAEX app
+    cannot be reached.
+GET /api/recordings/<name>      the audio file (supports Range); add ?download=1 to save it
+
 POST /api/chats/<jid>/open      body: {"text":"Hello"}
     Opens the chat on the phone with the text filled in, for sending by hand.
 

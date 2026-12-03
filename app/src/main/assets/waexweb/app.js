@@ -150,7 +150,10 @@
       markReadPref: 'Mark chats as read when opened', markReadHint: 'WhatsApp sends blue ticks, unless WAEX hides them.',
       read_unavailable: 'Marking as read does not work with this WhatsApp version.', pause: 'Pause', play: 'Play',
       prevPerson: 'Previous person', nextPerson: 'Next person', updates: '{s} new',
-      channels: 'Channels', channel: 'Channel', noChannels: 'You do not follow any channels.', channelReadOnly: 'Only the channel\'s admins can post here.', searchChannels: 'Search channels'
+      channels: 'Channels', channel: 'Channel', noChannels: 'You do not follow any channels.', channelReadOnly: 'Only the channel\'s admins can post here.', searchChannels: 'Search channels',
+      recordings: 'Call recordings', searchRecordings: 'Search recordings', recAll: 'All', recIn: 'Incoming', recOut: 'Outgoing',
+      recHint: 'Recorded by WAEX on the phone. Playing them here changes nothing there.', noRecordings: 'No call recordings yet. Switch on call recording in WAEX > Calls.',
+      recUnavailable: 'Recordings could not be loaded. Is the WAEX app installed on the phone?', speed: 'Speed', unknownContact: 'Unknown contact'
     },
     sk: {
       intro: 'Čítaj a píš svoje WhatsApp správy z tohto počítača. Telefón ukáže kód, ktorým tento prehliadač pustíš dnu.',
@@ -286,7 +289,10 @@
       markReadPref: 'Označiť chat ako prečítaný po otvorení', markReadHint: 'WhatsApp pošle modré fajky, ak ich WAEX neskrýva.',
       read_unavailable: 'Označovanie ako prečítané s touto verziou WhatsAppu nefunguje.', pause: 'Pozastaviť', play: 'Prehrať',
       prevPerson: 'Predošlá osoba', nextPerson: 'Ďalšia osoba', updates: 'Nové: {s}',
-      channels: 'Kanály', channel: 'Kanál', noChannels: 'Nesleduješ žiadne kanály.', channelReadOnly: 'Písať sem môžu len správcovia kanála.', searchChannels: 'Hľadať v kanáloch'
+      channels: 'Kanály', channel: 'Kanál', noChannels: 'Nesleduješ žiadne kanály.', channelReadOnly: 'Písať sem môžu len správcovia kanála.', searchChannels: 'Hľadať v kanáloch',
+      recordings: 'Nahrávky hovorov', searchRecordings: 'Hľadať v nahrávkach', recAll: 'Všetky', recIn: 'Prichádzajúce', recOut: 'Odchádzajúce',
+      recHint: 'Nahrané cez WAEX na telefóne. Prehrávanie tu nič na telefóne nemení.', noRecordings: 'Zatiaľ žiadne nahrávky. Zapni nahrávanie hovorov vo WAEX > Hovory.',
+      recUnavailable: 'Nahrávky sa nepodarilo načítať. Je aplikácia WAEX v telefóne nainštalovaná?', speed: 'Rýchlosť', unknownContact: 'Neznámy kontakt'
     }
   };
 
@@ -298,7 +304,7 @@
     density: 'comfortable', list: 'comfortable', listAvatars: true,
     groupAvatars: true, senderColors: true, bigEmoji: true, msgWidth: 65, sideWidth: 400, blur: false, sound: false, markRead: true, v: 2,
     clock: 'auto', motion: 'system', enter: true, react: '❤️',
-    quick: ['👍', '❤️', '😂', '😮', '😢', '🙏'], titleCount: true, lang: ''
+    quick: ['👍', '❤️', '😂', '😮', '😢', '🙏'], titleCount: true, lang: '', recRate: 1
   };
   /** Prefs that only change the look; "Reset look" puts these back. */
   const LOOK_KEYS = ['theme', 'accent', 'bubbleOwn', 'bubbleOther', 'wall', 'wallColor', 'wallOpacity', 'wallDim', 'font', 'family',
@@ -450,6 +456,11 @@
     label('storyClose', 'close'); label('storySave', 'download'); label('storyPause', 'pause');
     label('storyPrevPerson', 'prevPerson'); label('storyNextPerson', 'nextPerson');
     $('statusTitle').textContent = t('statusTitle');
+    $('callTitle').textContent = t('recordings');
+    $('callHint').lastElementChild.textContent = t('recHint');
+    $('callSearch').placeholder = t('searchRecordings');
+    for (const b of $('callTabs').children) b.textContent = t({ all: 'recAll', incoming: 'recIn', outgoing: 'recOut' }[b.dataset.dir]);
+    label('railCalls', 'recordings'); label('callBack', 'back');
     $('statusHint').lastElementChild.textContent = t('secretView');
     $('emptyHint').lastElementChild.textContent = t('emptyHint');
     $('emojiPanel').textContent = '';
@@ -1767,6 +1778,130 @@
     }
   }
 
+  // ─── Call recordings (made by WAEX on the phone) ──────────────────────
+  const rec = { list: null, failed: false, query: '', dir: 'all', open: '', audio: null };
+  const RATES = [1, 1.25, 1.5, 2];
+  async function loadRecordings() {
+    if (!rec.list) renderRecordings();
+    try {
+      const r = await api('/api/recordings');
+      rec.list = r.recordings || [];
+      rec.failed = false;
+    } catch (_) {
+      rec.failed = !rec.list;
+    }
+    if (state.view === 'calls') renderRecordings();
+  }
+  function stopRecording() {
+    if (rec.audio) { rec.audio.pause(); rec.audio = null; }
+    rec.open = '';
+  }
+  const hms = (sec) => {
+    sec = Math.max(0, Math.round(sec || 0));
+    const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+    return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0');
+  };
+  function renderRecordings() {
+    const box = $('callList');
+    // Keep a playing recording playing while the list is drawn again.
+    const playing = rec.audio && !rec.audio.paused ? rec.audio : null;
+    box.textContent = '';
+    if (rec.failed) { box.append(el('div', 'section muted', t('recUnavailable'))); return; }
+    if (!rec.list) { box.append(el('div', 'section muted', '…')); return; }
+    const shown = rec.list.filter((r) => (rec.dir === 'all' || r.direction === rec.dir)
+      && (!rec.query || (r.contact || '').toLowerCase().includes(rec.query) || (r.jid || '').includes(rec.query)));
+    if (!shown.length) { box.append(el('div', 'section muted', rec.list.length ? t('noMatches') : t('noRecordings'))); return; }
+    let day = '';
+    for (const r of shown) {
+      const label = dayLabel(r.startedAt);
+      if (label !== day) { day = label; box.append(el('div', 'section', label)); }
+      const row = el('div', 'row recrow' + (rec.open === r.name ? ' on' : ''));
+      row.setAttribute('role', 'listitem');
+      row.tabIndex = 0;
+      const pic = el('span', 'avatar');
+      const name = r.contact && r.contact !== 'Unknown contact' ? r.contact : (r.jid ? r.jid.split('@')[0] : t('unknownContact'));
+      avatar(pic, r.jid || r.name, name, '');
+      const main = el('div', 'grow');
+      const top = el('div', 'top');
+      top.append(el('div', 'name grow', name), el('div', 'time', new Date(r.startedAt).toLocaleTimeString([], clockOpts())));
+      const bottom = el('div', 'bottom');
+      const last = el('div', 'last grow');
+      const dir = r.direction === 'incoming' ? 'in' : r.direction === 'outgoing' ? 'out' : '';
+      if (dir) last.append(svgIcon('i-' + dir, 'dir ' + dir));
+      const length = r.endedAt ? hms((r.endedAt - r.startedAt) / 1000) : '';
+      last.append(document.createTextNode([dir ? t(dir === 'in' ? 'recIn' : 'recOut') : '', length, size(r.size)].filter(Boolean).join(' · ')));
+      bottom.append(last);
+      main.append(top, bottom);
+      if (rec.open === r.name) main.append(recordingPlayer(r, playing));
+      row.append(pic, main);
+      const toggle = (e) => {
+        if (e.target.closest('.recplayer')) return;
+        if (rec.open === r.name) { stopRecording(); } else { stopRecording(); rec.open = r.name; }
+        renderRecordings();
+      };
+      row.addEventListener('click', toggle);
+      row.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.target.closest('.recplayer')) toggle(e); });
+      box.append(row);
+    }
+  }
+  function svgIcon(id, cls) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'ic ' + (cls || ''));
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#' + id);
+    svg.append(use);
+    return svg;
+  }
+  /** Play / pause, a seek bar with times, speed and download, in the row itself. */
+  function recordingPlayer(r, playing) {
+    const box = el('div', 'recplayer');
+    const src = '/api/recordings/' + enc(r.name);
+    const audio = playing && playing.dataset.name === r.name ? playing : new Audio(src);
+    audio.dataset.name = r.name;
+    audio.preload = 'metadata';
+    audio.playbackRate = RATES.includes(prefs.recRate) ? prefs.recRate : 1;
+    rec.audio = audio;
+    const play = el('button', 'icon recplay');
+    play.type = 'button';
+    const seek = el('input', 'recseek');
+    seek.type = 'range'; seek.min = 0; seek.max = 1000; seek.value = 0; seek.step = 1;
+    const time = el('span', 'rectime', '0:00');
+    const speed = el('button', 'recspeed', audio.playbackRate + '×');
+    speed.type = 'button';
+    speed.title = t('speed');
+    const save = el('a', 'icon');
+    save.href = src + '?download=1';
+    save.setAttribute('download', r.name);
+    save.title = t('download');
+    save.append(svgIcon('i-download'));
+    const draw = () => {
+      play.textContent = '';
+      play.append(svgIcon(audio.paused ? 'i-play' : 'i-pause'));
+      play.setAttribute('aria-label', audio.paused ? 'Play' : 'Pause');
+      const d = isFinite(audio.duration) ? audio.duration : (r.endedAt ? (r.endedAt - r.startedAt) / 1000 : 0);
+      if (!seek.matches(':active')) seek.value = d ? Math.round(audio.currentTime / d * 1000) : 0;
+      time.textContent = hms(audio.currentTime) + (d ? ' / ' + hms(d) : '');
+    };
+    play.addEventListener('click', () => { if (audio.paused) audio.play().catch(() => toast(t('recUnavailable'))); else audio.pause(); });
+    seek.addEventListener('input', () => {
+      const d = isFinite(audio.duration) ? audio.duration : 0;
+      if (d) audio.currentTime = seek.value / 1000 * d;
+    });
+    speed.addEventListener('click', () => {
+      const next = RATES[(RATES.indexOf(audio.playbackRate) + 1) % RATES.length] || 1;
+      audio.playbackRate = next;
+      prefs.recRate = next;
+      savePrefs();
+      speed.textContent = next + '×';
+    });
+    for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'ended']) audio.addEventListener(ev, draw);
+    box.append(play, seek, time, speed, save);
+    draw();
+    if (!playing) audio.play().catch(() => { /* the user can press play */ });
+    return box;
+  }
+
   // ─── Statuses ────────────────────────────────────────────────────────
   // Seen here only: the phone is not told, so the ring turns grey for this browser alone.
   let seenStatus = new Set();
@@ -1856,7 +1991,9 @@
     const was = state.view;
     state.view = view;
     $('app').dataset.view = view;
-    $('side').hidden = view === 'status';
+    $('side').hidden = view === 'status' || view === 'calls';
+    $('callSide').hidden = view !== 'calls';
+    $('railCalls').classList.toggle('on', view === 'calls');
     $('side').classList.toggle('channels', view === 'channels');
     $('statusSide').hidden = view !== 'status';
     $('railChats').classList.toggle('on', view === 'chats');
@@ -1866,6 +2003,8 @@
     $('search').placeholder = t(view === 'channels' ? 'searchChannels' : 'search');
     if (was !== view && (view === 'chats' || view === 'channels')) { $('search').value = ''; state.query = ''; state.hits = []; renderChats(); }
     if (view === 'status') { renderStatuses(); loadStatuses(); }
+    if (view === 'calls') loadRecordings();
+    if (was === 'calls' && view !== 'calls') stopRecording();
   }
 
   // The viewer: one person at a time, their statuses in order, each with its own progress bar.
@@ -2032,6 +2171,16 @@
   $('railStatus').addEventListener('click', () => showView(state.view === 'status' ? 'chats' : 'status'));
   $('railChannels').addEventListener('click', () => showView(state.view === 'channels' ? 'chats' : 'channels'));
   $('statusBack').addEventListener('click', () => showView('chats'));
+  $('railCalls').addEventListener('click', () => showView(state.view === 'calls' ? 'chats' : 'calls'));
+  $('callBack').addEventListener('click', () => showView('chats'));
+  $('callSearch').addEventListener('input', () => { rec.query = $('callSearch').value.trim().toLowerCase(); renderRecordings(); });
+  for (const b of $('callTabs').children) {
+    b.addEventListener('click', () => {
+      rec.dir = b.dataset.dir;
+      for (const o of $('callTabs').children) o.classList.toggle('on', o === b);
+      renderRecordings();
+    });
+  }
   $('storyClose').addEventListener('click', closeStory);
   $('storyPrev').addEventListener('click', () => stepStory(-1));
   $('storyNext').addEventListener('click', () => stepStory(1));

@@ -19,6 +19,7 @@ import com.waenhancer.web.WebResponse
 import com.waenhancer.web.WebStore
 import com.waenhancer.xposed.MainHook
 import com.waenhancer.xposed.core.BaseFeature
+import com.waenhancer.xposed.bridge.client.HookProviderIpc
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.InetSocketAddress
@@ -402,6 +403,7 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
             "thumb" -> thumb(request, path.getOrNull(1)?.toLongOrNull())
             "avatar" -> avatar(request, path.getOrNull(1))
             "accounts" -> accountsRoute(request, path, post)
+            "recordings" -> if (post) WebResponse.error(405, "method") else recordings(request, path.getOrNull(1))
             "logout" -> if (!post) WebResponse.error(405, "method") else {
                 caller.session?.let { auth.revokeSession(it.id) }
                 WebResponse.json("{\"ok\":true}").header("Set-Cookie", cookie("", 0))
@@ -844,6 +846,50 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
                 left -= n
             }
         }
+    }
+
+    // ─── Call recordings (kept by the WAEX app) ─────────────────────────
+
+    private fun recordings(request: WebRequest, name: String?): WebResponse {
+        if (name == null) {
+            val answer = try {
+                HookProviderIpc.call(app, "list_call_recordings", null, android.os.Bundle())
+            } catch (_: Throwable) { null } ?: return WebResponse.error(503, "recordings_unavailable")
+            return WebResponse.json("{\"recordings\":" + (answer.getString("json") ?: "[]") + "}")
+                .header("Cache-Control", "no-store")
+        }
+        val answer = try {
+            HookProviderIpc.call(app, "open_call_recording", null, android.os.Bundle().apply { putString("name", name) })
+        } catch (_: Throwable) { null } ?: return WebResponse.error(404, "not_found")
+        @Suppress("DEPRECATION")
+        val descriptor = (if (Build.VERSION.SDK_INT >= 33)
+            answer.getParcelable("descriptor", android.os.ParcelFileDescriptor::class.java)
+        else answer.getParcelable("descriptor")) ?: return WebResponse.error(404, "not_found")
+        val size = answer.getLong("length", descriptor.statSize)
+        val mime = if (name.endsWith(".opus", true)) "audio/ogg" else "audio/mp4"
+        val range = WebHttp.parseRange(request.header("range"), size)
+        val start = range?.first ?: 0L
+        val count = if (range != null) range.last - range.first + 1 else size
+        val response = WebResponse(if (range != null) 206 else 200, mime, length = count, stream = { out ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+                input.channel.position(start)
+                val buffer = ByteArray(64 * 1024)
+                var left = count
+                while (left > 0) {
+                    val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    left -= n
+                }
+            }
+        })
+        response.header("Accept-Ranges", "bytes")
+        response.header("Cache-Control", "private, max-age=3600")
+        response.header("Content-Security-Policy", "sandbox; default-src 'none'")
+        val disposition = if (request.query["download"] == "1") "attachment" else "inline"
+        response.header("Content-Disposition", disposition + "; filename*=UTF-8''" + Uri.encode(name))
+        if (range != null) response.header("Content-Range", "bytes ${range.first}-${range.last}/$size")
+        return response
     }
 
     private fun thumb(request: WebRequest, id: Long?): WebResponse {

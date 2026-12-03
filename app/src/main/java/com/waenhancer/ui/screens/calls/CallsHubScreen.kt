@@ -1028,6 +1028,13 @@ fun CallsHubScreen() {
                                     }
                                 }
 
+                                Spacer(modifier = Modifier.height(10.dp))
+                                CallRecordingBehaviourCustomization(autoStart = callRecordingAutoStart)
+                                if (callRecordingButton) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    CallRecordButtonCustomization()
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
                                 // Diagnostic log for call recording, shared with the transcription log file.
                                 com.waenhancer.ui.screens.automation.TranscriptionLogSection(
                                     title = UiText.get(R.string.waex_ui_call_recording_log, "Call recording log"),
