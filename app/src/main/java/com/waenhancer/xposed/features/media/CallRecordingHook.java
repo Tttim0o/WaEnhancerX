@@ -42,6 +42,11 @@ public final class CallRecordingHook extends BaseFeature {
     private static final String AUTO_START = "call_recording_auto_start";
     /** Show a record/stop button on the call screen. */
     private static final String BUTTON = "call_recording_button";
+    private static final String START_DELAY = "call_recording_start_delay";
+    private static final String DIRECTION = "call_recording_direction";
+    private static final String MIN_SECONDS = "call_recording_min_seconds";
+    private static final String QUALITY = "call_recording_quality";
+    private static final String SAVED_TOAST = "call_recording_saved_toast";
 
     private final AtomicBoolean recording = new AtomicBoolean(false);
     private final ScheduledThreadPoolExecutor worker = createWorker();
@@ -227,10 +232,11 @@ public final class CallRecordingHook extends BaseFeature {
             if (newSession) {
                 session = new Session(callback, snapshot.callId, snapshot.peerJid,
                         snapshot.direction, System.currentTimeMillis());
-                diag("Call active; " + (isEnabled(AUTO_START, true) ? "recording starts in 2 s" : "auto-start off, use the button"));
+                diag("Call active (" + snapshot.direction + "); " + (autoStartFor(session)
+                        ? "recording starts in " + startDelaySeconds() + " s" : "no auto-start, use the button"));
                 main.post(this::showButtonOnCallScreen);
             }
-            if (!isEnabled(AUTO_START, true) || session.stoppedByUser) return;
+            if (!autoStartFor(session) || session.stoppedByUser) return;
             if ((!newSession && recording.get()) || pendingStart != null) return;
             Session expected = session;
             pendingStart = worker.schedule(() -> {
@@ -245,7 +251,28 @@ public final class CallRecordingHook extends BaseFeature {
                     CallRecordButton shown = button == null ? null : button.get();
                     if (shown != null) shown.setRecording(recording.get());
                 });
-            }, 2, TimeUnit.SECONDS);
+            }, startDelaySeconds(), TimeUnit.SECONDS);
+        }
+    }
+
+    /** Auto-start is on, and this call's direction is one the user wants recorded by itself. */
+    private boolean autoStartFor(Session current) {
+        if (!isEnabled(AUTO_START, true)) return false;
+        String wanted = prefs.getString(DIRECTION, "both");
+        if ("incoming".equals(wanted)) return "incoming".equals(current.direction);
+        if ("outgoing".equals(wanted)) return "outgoing".equals(current.direction);
+        return true;
+    }
+
+    private int startDelaySeconds() {
+        return parseInt(prefs.getString(START_DELAY, "2"), 2, 0, 30);
+    }
+
+    private static int parseInt(String value, int fallback, int min, int max) {
+        try {
+            return Math.max(min, Math.min(max, Integer.parseInt(value.trim())));
+        } catch (RuntimeException ignored) {
+            return fallback;
         }
     }
 
@@ -281,7 +308,8 @@ public final class CallRecordingHook extends BaseFeature {
         if (!canRecord(expected)) return;
         if (!recording.compareAndSet(false, true)) return;
         try {
-            RecordingFormat format = RecordingFormat.from(prefs.getString("call_recording_format", "m4a"));
+            RecordingFormat format = RecordingFormat.from(prefs.getString("call_recording_format", "m4a"),
+                    prefs.getString(QUALITY, "normal"));
             Bundle request = new Bundle();
             outputName = RecordingOutputFiles.newName(format.extension);
             request.putString("name", outputName);
@@ -371,6 +399,7 @@ public final class CallRecordingHook extends BaseFeature {
         amplitudeSampler = null;
         try { if (active != null) peakAmplitude = Math.max(peakAmplitude, active.getMaxAmplitude()); } catch (Throwable ignored) {}
         boolean valid = false;
+        long seconds = (android.os.SystemClock.elapsedRealtime() - recordingSince) / 1000;
         try {
             if (active != null) {
                 active.stop();
@@ -379,12 +408,18 @@ public final class CallRecordingHook extends BaseFeature {
         } catch (Throwable failure) {
             diag("Stop failed, recording discarded: " + describe(failure));
         } finally {
+            int minimum = parseInt(prefs.getString(MIN_SECONDS, "0"), 0, 0, 600);
+            if (valid && seconds < minimum) {
+                valid = false;
+                diag("Discarded: " + seconds + " s is shorter than the minimum of " + minimum + " s");
+            }
             if (valid) {
                 long size = -1;
                 try { if (destination != null) size = destination.getStatSize(); } catch (Throwable ignored) {}
-                diag("Saved (" + reason + "): " + (android.os.SystemClock.elapsedRealtime() - recordingSince) / 1000
+                diag("Saved (" + reason + "): " + seconds
                         + " s, " + (size < 0 ? "?" : size / 1024) + " KB, peak level " + peakAmplitude + "/32767"
                         + (peakAmplitude == 0 ? " (silent: this source got no audio)" : ""));
+                if (isEnabled(SAVED_TOAST, true)) showSavedToast(seconds);
             }
             try {
                 if (active != null) active.release();
@@ -394,6 +429,18 @@ public final class CallRecordingHook extends BaseFeature {
                 closeDestination(!valid);
             }
         }
+    }
+
+    private void showSavedToast(long seconds) {
+        String language = java.util.Locale.getDefault().getLanguage();
+        boolean slovak = "sk".equals(language) || "cs".equals(language);
+        String time = String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
+        String text = (slovak ? "Nahrávka hovoru uložená (" : "Call recording saved (") + time + ")";
+        main.post(() -> {
+            try {
+                android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {}
+        });
     }
 
     private void releaseRecorder(boolean stopFirst) {
@@ -448,13 +495,15 @@ public final class CallRecordingHook extends BaseFeature {
             this.bitRate = bitRate;
         }
 
-        static RecordingFormat from(String requested) {
+        /** quality: "low" (small files, speech only), "normal", "high". */
+        static RecordingFormat from(String requested, String quality) {
+            boolean low = "low".equals(quality), high = "high".equals(quality);
             if ("opus".equals(requested) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 return new RecordingFormat(".opus", MediaRecorder.OutputFormat.OGG,
-                        MediaRecorder.AudioEncoder.OPUS, 48000, 64000);
+                        MediaRecorder.AudioEncoder.OPUS, low ? 16000 : 48000, low ? 24000 : high ? 96000 : 64000);
             }
             return new RecordingFormat(".m4a", MediaRecorder.OutputFormat.MPEG_4,
-                    MediaRecorder.AudioEncoder.AAC, 44100, 96000);
+                    MediaRecorder.AudioEncoder.AAC, low ? 16000 : high ? 48000 : 44100, low ? 32000 : high ? 128000 : 96000);
         }
     }
 
@@ -484,7 +533,7 @@ public final class CallRecordingHook extends BaseFeature {
                 diag("No button: in call, but the screen is " + activity.getClass().getName());
                 return;
             }
-            CallRecordButton shown = CallRecordButton.attach(activity, this::toggleFromButton);
+            CallRecordButton shown = CallRecordButton.attach(activity, buttonConfig(), this::toggleFromButton);
             if (shown == null) return;
             if (button == null || button.get() != shown) diag("Button shown on " + activity.getClass().getSimpleName());
             shown.setRecording(recording.get());
@@ -492,6 +541,24 @@ public final class CallRecordingHook extends BaseFeature {
         } catch (Throwable t) {
             diag("Button unavailable: " + describe(t));
         }
+    }
+
+    private CallRecordButton.Config buttonConfig() {
+        CallRecordButton.Config config = new CallRecordButton.Config();
+        config.style = prefs.getString("call_recording_button_style", "native");
+        config.position = prefs.getString("call_recording_button_position", "top_end");
+        String size = prefs.getString("call_recording_button_size", "normal");
+        config.scale = "small".equals(size) ? 0.8f : "large".equals(size) ? 1.25f : 1f;
+        config.alpha = parseInt(prefs.getString("call_recording_button_opacity", "100"), 100, 30, 100) / 100f;
+        config.draggable = isEnabled("call_recording_button_drag", true);
+        config.haptics = isEnabled("call_recording_haptics", true);
+        config.holdToStop = isEnabled("call_recording_hold_to_stop", false);
+        config.showTimer = isEnabled("call_recording_show_timer", true);
+        String reset = prefs.getString("call_recording_button_reset", "");
+        config.resetToken = reset == null ? "" : reset;
+        if (config.style == null) config.style = "native";
+        if (config.position == null) config.position = "top_end";
+        return config;
     }
 
     /**

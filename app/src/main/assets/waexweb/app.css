@@ -745,6 +745,18 @@ input[type="checkbox"]:focus-visible { box-shadow: none; outline: 2px solid var(
 .statusside .back { display: grid; }
 .statushint { display: flex; gap: var(--s3); align-items: center; padding: 0 var(--s7) var(--s4); margin: 0; font-size: 12.5px; }
 .statushint .ic { width: 15px; height: 15px; }
+.callside .tabs button { flex: 1; }
+.recrow { flex-wrap: nowrap; align-items: flex-start; padding-block: 10px; }
+.recrow > .avatar { margin-top: 2px; }
+.recrow .dir { width: 16px; height: 16px; vertical-align: -3px; margin-right: 3px; }
+.recrow .dir.in { color: var(--accent-text); }
+.recrow .dir.out { color: var(--muted); }
+.recplayer { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s3); cursor: default; }
+.recplayer .recplay { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; }
+.recplayer .recplay .ic { width: 18px; height: 18px; }
+.recseek { flex: 1; min-width: 60px; accent-color: var(--accent); }
+.rectime { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.recspeed { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); border: 0; cursor: pointer; }
 .ring { position: relative; width: calc(var(--avatar) + 8px); height: calc(var(--avatar) + 8px); flex: none; display: grid; place-items: center; border-radius: 50%; --gap: 4deg; --ring-c: var(--accent); }
 .ring::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
   background: repeating-conic-gradient(from -90deg, var(--ring-c) 0 calc(360deg / var(--n) - var(--gap)), transparent calc(360deg / var(--n) - var(--gap)) calc(360deg / var(--n)));
