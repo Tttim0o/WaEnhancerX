@@ -482,7 +482,7 @@ fun DashboardBentoScreen() {
 
                 // WAEX Web: its own page, first so it is easy to find.
                 WaexBentoItemMobile(
-                    title = "WAEX Web",
+                    title = "WAEX Web (" + UiText.get(R.string.waex_ui_beta, "Beta") + ")",
                     icon = WaexIcons.Smartphone,
                     chips = listOf(
                         UiText.get(R.string.waex_ui_web_chip_browser, "Chats in a browser"),
