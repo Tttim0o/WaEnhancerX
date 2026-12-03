@@ -1402,4 +1402,7 @@
     <string name="waex_ui_call_saved_toast_desc" formatted="false">"A short message with the length after the call."</string>
     <string name="waex_ui_record_word" formatted="false">"Record"</string>
     <string name="waex_ui_stop_word" formatted="false">"Stop"</string>
+    <string name="waex_ui_web_beta_title" formatted="false">"WAEX Web is in beta"</string>
+    <string name="waex_ui_web_beta_message" formatted="false">"This feature is in beta, and may have bugs. Some parts may not work with every WhatsApp version, and things can change between updates. If something breaks, please report it."</string>
+    <string name="waex_ui_web_beta_ok" formatted="false">"Got it"</string>
 </resources>
