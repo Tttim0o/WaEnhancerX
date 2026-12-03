@@ -69,10 +69,12 @@ final class CallRecordButton extends View {
     private boolean dragging;
     private boolean longPressFired;
     private final int touchSlop;
-    private final Runnable longPress = () -> {
+    private final Runnable longPress = this::onLongPress;
+
+    private void onLongPress() {
         longPressFired = true;
         if (recording && config.holdToStop) fire();
-    };
+    }
 
     private CallRecordButton(Context context, Config config, Listener listener) {
         super(context);
