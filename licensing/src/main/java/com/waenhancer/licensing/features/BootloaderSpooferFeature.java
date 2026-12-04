@@ -41,6 +41,10 @@ public final class BootloaderSpooferFeature {
         public boolean attested;
         public String verifiedBootHash = "";
         public java.util.List<CertInfo> chain = new java.util.ArrayList<>();
+
+        public boolean isClean() {
+            return Boolean.TRUE.equals(deviceLocked) && verifiedBootState != null && verifiedBootState == 0;
+        }
     }
 
     public static BootProbe readDeviceBootState(Context context) {
