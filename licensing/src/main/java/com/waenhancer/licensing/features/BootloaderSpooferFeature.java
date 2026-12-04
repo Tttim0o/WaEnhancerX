@@ -28,6 +28,25 @@ public final class BootloaderSpooferFeature {
         public boolean basicIntegrity, deviceIntegrity, strongIntegritySupported;
     }
 
+    public static final class CertInfo {
+        public String subject = "", issuer = "", serial = "", notBefore = "", notAfter = "";
+        public String sha256 = "", keyAlgorithm = "";
+    }
+
+    public static final class BootProbe {
+        public Boolean deviceLocked;
+        public Integer verifiedBootState;
+        public Integer securityLevel;
+        public Integer attestationVersion;
+        public boolean attested;
+        public String verifiedBootHash = "";
+        public java.util.List<CertInfo> chain = new java.util.ArrayList<>();
+    }
+
+    public static BootProbe readDeviceBootState(Context context) {
+        return new BootProbe();
+    }
+
     private BootloaderSpooferFeature() {}
 
     public static void install(Context context, ClassLoader classLoader, SharedPreferences prefs) {}
