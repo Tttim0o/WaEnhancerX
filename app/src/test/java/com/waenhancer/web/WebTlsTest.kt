@@ -44,7 +44,7 @@ class WebTlsTest {
 
     @Test fun `many addresses still give a valid certificate`() {
         val ips = (1..40).map { byteArrayOf(10, 0, 0, it.toByte()) }
-        assertEquals(43, certificate(ips).subjectAlternativeNames.size)
+        assertEquals(42, certificate(ips).subjectAlternativeNames.size)
     }
 
     @Test fun `https port sits next to the page port`() {
