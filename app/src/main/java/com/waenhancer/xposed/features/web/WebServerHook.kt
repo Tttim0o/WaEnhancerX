@@ -17,6 +17,7 @@ import com.waenhancer.web.WebJson
 import com.waenhancer.web.WebRequest
 import com.waenhancer.web.WebResponse
 import com.waenhancer.web.WebStore
+import com.waenhancer.web.WebTls
 import com.waenhancer.xposed.MainHook
 import com.waenhancer.xposed.core.BaseFeature
 import com.waenhancer.xposed.bridge.client.HookProviderIpc
@@ -60,6 +61,14 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
     private lateinit var auth: WebAuth
     private val assets = ConcurrentHashMap<String, ByteArray>()
     private val waiting = AtomicInteger(0)
+    private val streams = AtomicInteger(0)
+    private lateinit var changes: Changes
+    /** Set while a request that came over HTTPS is answered. */
+    private val secureCall = ThreadLocal<Boolean>()
+    @Volatile private var https = false
+    private var tls: WebTls? = null
+    @Volatile private var tlsPort = 0
+    @Volatile private var tlsError: String? = null
     private val sendTimes = ArrayDeque<Long>()
     @Volatile private var interfaces: List<LanPolicy.Iface> = emptyList()
     @Volatile private var interfacesAt = 0L
@@ -87,12 +96,18 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
         accounts = WebAccounts(app)
         // Merging the inboxes of several accounts is for WhatsApp only, not WhatsApp Business.
         merge = app.packageName == "com.whatsapp" && isEnabled(PREF_MERGE, false)
-        auth = WebAuth(FileStore(File(app.applicationInfo.dataDir, "waex_web_state.json"),
-            app.getSharedPreferences("waex_web", Context.MODE_PRIVATE)))
+        val store = FileStore(File(app.applicationInfo.dataDir, "waex_web_state.json"),
+            app.getSharedPreferences("waex_web", Context.MODE_PRIVATE))
+        auth = WebAuth(store)
         port = portFor(app.packageName)
+        https = isEnabled(PREF_HTTPS, false)
+        tlsPort = WebTls.portFor(port)
+        if (https) tls = WebTls(store) { localInterfaces().map { it.address } }
 
         WebSender.prepare(context, classLoader)
-        Thread({ serve() }, "waex-web").apply { isDaemon = true }.start()
+        changes = Changes().also { it.start() }
+        Thread({ serve(port, null) }, "waex-web").apply { isDaemon = true }.start()
+        tls?.let { secure -> Thread({ serve(tlsPort, secure) }, "waex-web-tls").apply { isDaemon = true }.start() }
         askForLocalNetwork()
     }
 
@@ -183,7 +198,85 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
 
     // ─── Server loop ────────────────────────────────────────────────────
 
-    private fun serve() {
+    /**
+     * Wakes waiting browsers as soon as WhatsApp writes to its databases. The database folders are
+     * watched, so news goes out within a moment; a slow check every few seconds catches anything
+     * the watch misses (for example a folder that did not exist yet).
+     */
+    private inner class Changes {
+        private val lock = Object()
+        private val poke = java.util.concurrent.Semaphore(0)
+        private val observers = ArrayList<android.os.FileObserver>()
+        @Volatile var messages = 0L
+            private set
+        @Volatile var statuses = 0L
+            private set
+
+        /** Same number as [WebData.revision], so older pages keep working. */
+        fun rev(): Long = messages + statuses * 1_000_003L
+
+        fun start() {
+            messages = data.messageRevision()
+            statuses = data.statusRevision()
+            val mask = android.os.FileObserver.MODIFY or android.os.FileObserver.CLOSE_WRITE or
+                android.os.FileObserver.CREATE or android.os.FileObserver.MOVED_TO
+            for (dir in data.databaseFolders()) {
+                try {
+                    @Suppress("DEPRECATION")
+                    val observer = object : android.os.FileObserver(dir.absolutePath, mask) {
+                        override fun onEvent(event: Int, path: String?) {
+                            if (path != null && (path.startsWith("msgstore.db") || path.startsWith("status.db"))) poke.release()
+                        }
+                    }
+                    observer.startWatching()
+                    observers.add(observer)
+                } catch (t: Throwable) {
+                    XposedBridge.log("$TAG Cannot watch the databases: ${t.javaClass.simpleName}")
+                }
+            }
+            Thread({ loop() }, "waex-web-changes").apply { isDaemon = true }.start()
+        }
+
+        private fun loop() {
+            while (true) {
+                try {
+                    val poked = poke.tryAcquire(if (observers.isEmpty()) 700L else 3_000L, TimeUnit.MILLISECONDS)
+                    // WhatsApp writes in bursts; one look a moment later covers the whole burst.
+                    if (poked) Thread.sleep(60)
+                    poke.drainPermits()
+                    check()
+                } catch (_: InterruptedException) {
+                    return
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        private fun check() {
+            val m = data.messageRevision()
+            val s = data.statusRevision()
+            if (m != messages || s != statuses) {
+                messages = m
+                statuses = s
+                synchronized(lock) { lock.notifyAll() }
+            }
+        }
+
+        /** Waits until something changed since [since] or [timeoutMs] passed; returns the current revision. */
+        fun await(since: Long, timeoutMs: Long): Long {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            synchronized(lock) {
+                while (rev() == since) {
+                    val left = deadline - System.currentTimeMillis()
+                    if (left <= 0) break
+                    lock.wait(left)
+                }
+            }
+            return rev()
+        }
+    }
+
+    private fun serve(port: Int, secure: WebTls?) {
         // A page asks for many small things at once (pictures of a whole chat list). Requests beyond
         // the worker count wait in a short queue instead of being dropped.
         val workers = ThreadPoolExecutor(MAX_WORKERS, MAX_WORKERS, 30, TimeUnit.SECONDS,
@@ -194,16 +287,16 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
         var failures = 0
         while (true) {
             try {
-                ServerSocket().use { server ->
+                (secure?.serverSocketFactory()?.createServerSocket() ?: ServerSocket()).use { server ->
                     server.reuseAddress = true
                     server.bind(InetSocketAddress(port), 32)
-                    XposedBridge.log("$TAG Listening on port $port, sending ${if (WebSender.available) "available" else "unavailable"}")
+                    XposedBridge.log("$TAG Listening on port $port${if (secure != null) " (HTTPS)" else ""}, sending ${if (WebSender.available) "available" else "unavailable"}")
                     failures = 0
-                    announce()
+                    if (secure == null) announce() else tlsError = null
                     while (true) {
                         val client = server.accept()
                         try {
-                            workers.execute { handle(client) }
+                            workers.execute { handle(client, secure != null) }
                         } catch (_: RejectedExecutionException) {
                             closeQuietly(client)
                         }
@@ -211,6 +304,7 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
                 }
             } catch (t: Throwable) {
                 failures++
+                if (secure != null) tlsError = t.javaClass.simpleName
                 if (failures == 1) XposedBridge.log("$TAG Server stopped: ${t.javaClass.simpleName}")
                 // The port may be busy or the network gone; try again later, slowly.
                 try { Thread.sleep(minOf(60_000L, 5_000L * failures)) } catch (_: InterruptedException) { return }
@@ -231,8 +325,9 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
         return interfaces
     }
 
-    private fun handle(socket: Socket) {
+    private fun handle(socket: Socket, secure: Boolean) {
         var upload: java.io.File? = null
+        secureCall.set(secure)
         try {
             socket.soTimeout = 20_000
             val peer = socket.inetAddress
@@ -249,7 +344,7 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
                 return
             }
             upload = request.file
-            if (onPhone && request.path.startsWith("/admin/")) {
+            if (onPhone && !secure && request.path.startsWith("/admin/")) {
                 // The WAEX app on this phone manages the server through here, with its own key.
                 val response = try { admin(request) } catch (_: Throwable) { WebResponse.error(500, "internal") }
                 WebHttp.write(out, response)
@@ -258,11 +353,17 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
             // Away from the home networks the page stays closed: no answer, as if nothing were there.
             if (!active) return
             val host = request.header("host")
+            val ownPort = if (secure) tlsPort else port
             // A browser on the phone itself uses localhost; the exact name still stops DNS rebinding.
-            val hostOk = if (onPhone) host in setOf("localhost:$port", "127.0.0.1:$port")
-                else LanPolicy.hostAllowed(host, local, port)
+            val hostOk = if (onPhone) host in setOf("localhost:$ownPort", "127.0.0.1:$ownPort")
+                else LanPolicy.hostAllowed(host, local, ownPort)
             val response = if (!hostOk) {
                 WebResponse.error(403, "open_by_ip_address")
+            } else if (!secure && !onPhone && https) {
+                // With HTTPS on, the plain address only points the browser to the encrypted one.
+                if (request.method == "POST") WebResponse.error(403, "use_https")
+                else WebResponse(308, "text/plain; charset=utf-8")
+                    .header("Location", "https://${local.hostAddress}:$tlsPort${request.path}")
             } else try {
                 route(request, host!!, peer.hostAddress.orEmpty())
             } catch (e: WebHttp.BadRequest) {
@@ -275,6 +376,7 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
         } catch (_: Throwable) {
             // Broken connections are normal (closed tabs, sleeping laptops).
         } finally {
+            secureCall.remove()
             upload?.delete()
             closeQuietly(socket)
         }
@@ -318,6 +420,10 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
                     "canSend" to WebSender.available,
                     "canReact" to WebSender.canReact,
                     "lastError" to WebSender.lastError,
+                    "https" to https,
+                    "httpsPort" to tlsPort,
+                    "httpsError" to tlsError,
+                    "fingerprint" to (try { tls?.fingerprint } catch (_: Throwable) { null }),
                     "code" to pending?.first,
                     "codeSeconds" to (pending?.second ?: 0),
                     "sessions" to auth.sessions().map {
@@ -354,7 +460,7 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
     private fun route(request: WebRequest, host: String, peerIp: String): WebResponse {
         val seg = request.segments
         val post = request.method == "POST"
-        if (post && !LanPolicy.originAllowed(request.header("origin"), host)) return WebResponse.error(403, "origin")
+        if (post && !LanPolicy.originAllowed(request.header("origin"), host, secureCall.get() == true)) return WebResponse.error(403, "origin")
 
         if (seg.isEmpty() || seg[0] != "api") return if (post) WebResponse.error(405, "method") else asset(seg)
 
@@ -387,6 +493,7 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
             "search" -> WebResponse.json(data.searchJson(request.query["q"].orEmpty(),
                 request.query["limit"]?.toIntOrNull()?.coerceIn(1, 200) ?: 50))
             "updates" -> updates(request)
+            "events" -> events(request, caller)
             "media" -> media(request, path.getOrNull(1)?.toLongOrNull())
             "statuses" -> (dataFor(request) ?: data).let { WebResponse.json(it.statusesJson()) }
             "status-media" -> {
@@ -478,7 +585,8 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
     }
 
     private fun cookie(value: String, maxAge: Int): String =
-        "${WebAuth.COOKIE}=$value; Path=/; Max-Age=$maxAge; HttpOnly; SameSite=Strict"
+        "${WebAuth.COOKIE}=$value; Path=/; Max-Age=$maxAge; HttpOnly; SameSite=Strict" +
+            (if (secureCall.get() == true) "; Secure" else "")
 
     private fun browserLabel(userAgent: String?): String {
         val ua = userAgent.orEmpty()
@@ -785,23 +893,51 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
     /** Long poll: answers when the database changes, or after about 25 seconds. */
     private fun updates(request: WebRequest): WebResponse {
         val since = request.query["rev"]?.toLongOrNull()
-        var rev = data.revision()
-        if (since != null && since == rev && waiting.incrementAndGet() <= MAX_WAITING) {
-            try {
-                val deadline = System.currentTimeMillis() + 25_000
-                while (rev == since && System.currentTimeMillis() < deadline) {
-                    Thread.sleep(500)
-                    rev = data.revision()
-                }
-            } catch (_: InterruptedException) {
-            } finally {
+        var rev = changes.rev()
+        if (since != null && since == rev) {
+            if (waiting.incrementAndGet() <= MAX_WAITING) {
+                try { rev = changes.await(since, 25_000) } finally { waiting.decrementAndGet() }
+            } else {
                 waiting.decrementAndGet()
+                try { Thread.sleep(2_000) } catch (_: InterruptedException) {}
             }
-        } else if (since != null && since == rev) {
-            waiting.decrementAndGet()
-            try { Thread.sleep(2_000) } catch (_: InterruptedException) {}
         }
-        return WebResponse.json(WebJson.obj("rev" to rev, "canSend" to WebSender.available))
+        return WebResponse.json(WebJson.obj("rev" to rev, "msg" to changes.messages, "st" to changes.statuses,
+            "canSend" to WebSender.available))
+    }
+
+    /**
+     * One open connection that carries every change as it happens (server-sent events), instead of
+     * the page asking again and again. A line goes out at least every 20 seconds, so a dead
+     * connection is noticed on both sides.
+     */
+    private fun events(request: WebRequest, caller: Caller): WebResponse {
+        if (streams.get() >= MAX_STREAMS) return WebResponse.error(503, "busy")
+        val cookie = request.cookie(WebAuth.COOKIE)
+        return WebResponse(200, "text/event-stream; charset=utf-8", length = -1, stream = { out ->
+            streams.incrementAndGet()
+            try {
+                val started = System.currentTimeMillis()
+                out.write("retry: 2000\n\n".toByteArray(Charsets.UTF_8))
+                while (true) {
+                    if (caller.session != null && auth.session(cookie) == null) {
+                        out.write("event: signout\ndata: {}\n\n".toByteArray(Charsets.UTF_8))
+                        out.flush()
+                        break
+                    }
+                    val rev = changes.rev()
+                    val line = WebJson.obj("rev" to rev, "msg" to changes.messages, "st" to changes.statuses,
+                        "canSend" to WebSender.available)
+                    out.write("data: $line\n\n".toByteArray(Charsets.UTF_8))
+                    out.flush()
+                    // Now and then the browser connects anew, which also picks up a changed address.
+                    if (System.currentTimeMillis() - started > 30 * 60_000L) break
+                    changes.await(rev, 20_000)
+                }
+            } finally {
+                streams.decrementAndGet()
+            }
+        }).header("X-Accel-Buffering", "no")
     }
 
     // ─── Media ──────────────────────────────────────────────────────────
@@ -911,11 +1047,14 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
         const val PREF_WIFI_ONLY = "web_wifi_only"
         private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
         const val PREF_MERGE = "web_merge_accounts"
+        const val PREF_HTTPS = "web_https"
         const val DEFAULT_PORT = 8377
         private const val CHANNEL = "waex_web"
         private const val NOTIFY_CODE = 0x57454201
         private const val MAX_WORKERS = 24
         private const val MAX_WAITING = 8
+        /** Open live-update connections; more browsers than this fall back to asking in turns. */
+        private const val MAX_STREAMS = 8
         private const val MAX_TEXT = 8000
         /** Uploads arrive here and are deleted after the answer; sent files move to [SENT_DIR]. */
         private const val UPLOAD_DIR = "waex_web_upload"

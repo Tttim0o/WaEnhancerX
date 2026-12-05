@@ -612,6 +612,7 @@
   // ─── Signing in ──────────────────────────────────────────────────────
   function showLogin() {
     state.signedIn = false;
+    try { liveClose(); } catch (_) { /* not set up yet */ }
     $('app').hidden = true;
     $('login').hidden = false;
     $('loginStep1').hidden = false;
@@ -1715,6 +1716,55 @@
   }
 
   // ─── Live updates ────────────────────────────────────────────────────
+  // One open connection (server-sent events) brings every change the moment WhatsApp writes it.
+  // Where that does not work (old browser, too many tabs, a proxy in between) the page asks in turns.
+  const live = { es: null, last: null, waiters: [], failures: 0, gotAny: false };
+  function liveClose() {
+    if (live.es) live.es.close();
+    live.es = null;
+    live.last = null;
+    live.waiters.splice(0).forEach((w) => w.reject(new ApiError('offline', 0)));
+  }
+  function liveOpen() {
+    if (live.es || !window.EventSource || live.failures >= 3 || !state.signedIn) return;
+    const es = new EventSource('/api/events');
+    live.es = es;
+    live.gotAny = false;
+    es.onmessage = (e) => {
+      let u;
+      try { u = JSON.parse(e.data); } catch (_) { return; }
+      live.gotAny = true;
+      live.failures = 0;
+      live.last = u;
+      live.waiters.splice(0).forEach((w) => w.resolve(u));
+    };
+    es.addEventListener('signout', () => { liveClose(); showLogin(); });
+    es.onerror = () => {
+      if (!live.gotAny) live.failures++;
+      // The browser reconnects by itself; a refused connection (closed) is opened again by the loop.
+      if (es.readyState === EventSource.CLOSED && live.es === es) live.es = null;
+      live.last = null;
+      live.waiters.splice(0).forEach((w) => w.reject(new ApiError('offline', 0)));
+    };
+  }
+  function nextUpdate(rev) {
+    liveOpen();
+    if (!live.es) return api('/api/updates' + (rev == null ? '' : '?rev=' + rev), undefined, 45000);
+    if (live.last && live.last.rev !== rev) return Promise.resolve(live.last);
+    return new Promise((resolve, reject) => {
+      const w = {
+        resolve: (u) => { clearTimeout(timer); resolve(u); },
+        reject: (e) => { clearTimeout(timer); reject(e); }
+      };
+      // The phone sends a line at least every 20 seconds; silence for longer means the link is gone.
+      const timer = setTimeout(() => {
+        live.waiters = live.waiters.filter((x) => x !== w);
+        if (live.es) { live.es.close(); live.es = null; }
+        reject(new ApiError('offline', 0));
+      }, 45000);
+      live.waiters.push(w);
+    });
+  }
   let polling = false;
   function setOnline(on) {
     $('offline').hidden = on && !state.switchingTo;
@@ -1727,19 +1777,27 @@
     while (state.signedIn) {
       const began = Date.now();
       try {
-        const u = await api('/api/updates' + (state.rev == null ? '' : '?rev=' + state.rev), undefined, 45000);
+        const u = await nextUpdate(state.rev);
         const wasDown = fails > 1;
         fails = 0;
         setOnline(true);
         if (u.canSend !== state.canSend) { state.canSend = u.canSend; if (state.current) showSendNote(); }
         if (state.switchingTo) await checkSwitched();
         if (u.rev !== state.rev || wasDown) {
+          const first = state.rev == null;
           state.rev = u.rev;
-          await loadChats();
-          await loadLatest();
-          if (nearBottom()) markRead();
-          loadStatuses();
-          await sleep(600);
+          // Only what changed is asked for again: statuses live in their own database.
+          const messages = first || wasDown || u.msg === undefined || u.msg !== state.msgRev;
+          const statuses = first || wasDown || u.st === undefined || u.st !== state.stRev;
+          state.msgRev = u.msg;
+          state.stRev = u.st;
+          if (messages) {
+            await loadChats();
+            await loadLatest();
+            if (nearBottom()) markRead();
+          }
+          if (statuses) loadStatuses();
+          await sleep(live.es ? 120 : 600);
         } else if (Date.now() - began < 400) {
           // An answer that came at once without news: do not spin.
           await sleep(1500);
@@ -1752,6 +1810,7 @@
         await sleep(Math.min(15000, 1500 * fails));
       }
     }
+    liveClose();
     polling = false;
   }
   // Back from sleep or another tab: ask right away instead of waiting for the next round.

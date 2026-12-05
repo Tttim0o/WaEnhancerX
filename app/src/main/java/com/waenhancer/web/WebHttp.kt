@@ -179,7 +179,7 @@ object WebHttp {
     }
 
     private val REASONS = mapOf(
-        200 to "OK", 204 to "No Content", 206 to "Partial Content", 304 to "Not Modified",
+        200 to "OK", 204 to "No Content", 206 to "Partial Content", 304 to "Not Modified", 308 to "Permanent Redirect",
         400 to "Bad Request", 401 to "Unauthorized", 403 to "Forbidden", 404 to "Not Found",
         405 to "Method Not Allowed", 409 to "Conflict", 411 to "Length Required",
         413 to "Payload Too Large", 416 to "Range Not Satisfiable", 429 to "Too Many Requests",
@@ -194,7 +194,8 @@ object WebHttp {
         head.append("HTTP/1.1 ").append(response.status).append(' ')
             .append(REASONS[response.status] ?: "Status").append("\r\n")
         head.append("Content-Type: ").append(response.contentType).append("\r\n")
-        head.append("Content-Length: ").append(length).append("\r\n")
+        // A live stream has no length; closing the connection ends it.
+        if (length >= 0) head.append("Content-Length: ").append(length).append("\r\n")
         head.append("Connection: close\r\n")
         head.append("X-Content-Type-Options: nosniff\r\n")
         head.append("X-Frame-Options: DENY\r\n")

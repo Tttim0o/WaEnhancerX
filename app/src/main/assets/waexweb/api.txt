@@ -2,7 +2,11 @@ WAEX Web API
 ============
 
 Base address: http://<phone-ip>:<port>   (only reachable from the phone's own Wi-Fi)
-The connection is plain HTTP. Use it only on a network you trust.
+With "Encrypted connection (HTTPS)" switched on in the WAEX app, use
+https://<phone-ip>:<port + 1000> instead; the plain address then only redirects.
+The phone signs its own certificate. Compare its SHA-256 fingerprint with the one the
+WAEX app shows; with curl, save that certificate once and pass it with --cacert.
+Without HTTPS the connection is plain HTTP. Use it only on a network you trust.
 
 Signing in
 ----------
@@ -49,7 +53,13 @@ GET /api/search?q=<text>&limit=50
 
 GET /api/updates?rev=<rev>
     Waits up to 25 seconds until something changes in WhatsApp, then answers
-    {"rev":123,"canSend":true}. Call it without rev first, then pass the last rev back.
+    {"rev":123,"msg":120,"st":3,"canSend":true}. Call it without rev first, then pass the
+    last rev back. "msg" changes with messages and chats, "st" with statuses.
+
+GET /api/events
+    The same answers as /api/updates, as a stream of server-sent events: one right away,
+    one the moment anything changes, and one at least every 20 seconds. Event "signout"
+    means the browser was signed out. At most 8 streams are open at a time (503 after that).
 
 GET /api/media/<message id>     the file itself (supports Range)
 GET /api/thumb/<message id>     small JPEG preview

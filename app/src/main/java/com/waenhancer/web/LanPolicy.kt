@@ -56,8 +56,8 @@ object LanPolicy {
     }
 
     /** A request that changes something must come from our own page (or from a non-browser client). */
-    fun originAllowed(origin: String?, host: String): Boolean =
-        origin == null || origin == "http://$host"
+    fun originAllowed(origin: String?, host: String, secure: Boolean = false): Boolean =
+        origin == null || origin == (if (secure) "https://" else "http://") + host
 
     /** Active Wi-Fi and Ethernet interfaces with a private IPv4 address. */
     fun localInterfaces(): List<Iface> {

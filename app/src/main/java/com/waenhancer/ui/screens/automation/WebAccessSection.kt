@@ -142,6 +142,7 @@ fun WebAccessSection() {
         }
 
         HomeWifi(epoch)
+        HttpsSwitch(epoch)
 
         if (addresses.isEmpty()) {
             Text(
@@ -154,9 +155,9 @@ fun WebAccessSection() {
                 style = typography.labelSm, color = colors.onSurfaceVariant
             )
             val appPorts = packages.filter { WebKeepAliveService.enabled(context, it) }
-                .ifEmpty { packages.take(1) }.map { pkg -> pkg to WebKeepAliveService.port(context, pkg) }
-            for (ip in addresses) for ((pkg, port) in appPorts) {
-                val url = "http://$ip:$port"
+                .ifEmpty { packages.take(1) }
+            for (ip in addresses) for (pkg in appPorts) {
+                val url = WebKeepAliveService.address(context, pkg, ip)
                 val label = if (appPorts.size > 1) (if (pkg == WebAdmin.BUSINESS) "WhatsApp Business: " else "WhatsApp: ") else ""
                 Text(
                     text = label + url, fontFamily = FontFamily.Monospace, fontSize = 15.sp, color = colors.primary,
@@ -175,11 +176,37 @@ fun WebAccessSection() {
                 "Restart WhatsApp after changing this. WhatsApp must be running for the page to work."),
             style = typography.labelSm, color = colors.onSurfaceVariant
         )
-        Text(
+        if (!packages.any { WebKeepAliveService.httpsOn(context, it) }) Text(
             text = UiText.get(R.string.waex_ui_web_plain_http,
                 "The connection is not encrypted. Use it only on a Wi-Fi you trust. Locked chats are never shown."),
             style = typography.labelSm, color = colors.error
         )
+    }
+}
+
+/** HTTPS: the page is encrypted with a certificate this phone makes for itself. */
+@Composable
+private fun HttpsSwitch(epoch: Int) {
+    val preferenceManager = LocalWaexPreferenceManager.current
+    val colors = WaexTheme.colors
+    val typography = WaexTheme.typography
+    var on by remember(epoch) { mutableStateOf(preferenceManager.getBoolean(WebServerHook.PREF_HTTPS, false)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = UiText.get(R.string.waex_ui_web_https, "Encrypted connection (HTTPS)"),
+                style = typography.bodyMd, color = colors.onSurface
+            )
+            Text(
+                text = UiText.get(R.string.waex_ui_web_https_desc,
+                    "Nobody else on the Wi-Fi can read your chats. The browser warns once because the phone signs its own certificate: compare the fingerprint below, then continue to the page."),
+                style = typography.labelSm, color = colors.onSurfaceVariant
+            )
+        }
+        Switch(checked = on, onCheckedChange = {
+            on = it
+            preferenceManager.putBoolean(WebServerHook.PREF_HTTPS, it)
+        })
     }
 }
 
@@ -231,6 +258,24 @@ private fun WebDevices(pkg: String, heading: String?) {
     Text(
         text = UiText.get(R.string.waex_ui_web_is_running, "Running. WAEX keeps WhatsApp awake while this is on."),
         style = typography.labelSm, color = colors.primary
+    )
+    if (current["https"] == true) {
+        val fingerprint = current["fingerprint"] as? String
+        if (fingerprint != null) {
+            Text(
+                text = UiText.get(R.string.waex_ui_web_fingerprint,
+                    "Certificate fingerprint (SHA-256). The browser shows the same one under the padlock or warning icon."),
+                style = typography.labelSm, color = colors.onSurfaceVariant
+            )
+            Text(text = fingerprint, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = colors.onSurface)
+        } else Text(
+            text = UiText.get(R.string.waex_ui_web_https_failed,
+                "HTTPS could not start on this phone. The page still works without encryption."),
+            style = typography.labelSm, color = colors.error
+        )
+    } else if (WebKeepAliveService.httpsOn(context, pkg)) Text(
+        text = UiText.get(R.string.waex_ui_web_https_restart, "Restart WhatsApp to switch HTTPS on."),
+        style = typography.labelSm, color = colors.error
     )
     (current["code"] as? String)?.let { code ->
         Text(
