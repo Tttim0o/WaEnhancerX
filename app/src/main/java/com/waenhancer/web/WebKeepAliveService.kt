@@ -161,7 +161,7 @@ class WebKeepAliveService : Service() {
         val open = WebAdmin.PACKAGES.filter { pageOpen[it] == true }
         val waiting = open.isEmpty() && pageOpen.isNotEmpty()
         val ip = LanPolicy.localInterfaces().firstOrNull()?.let { LanPolicy.format(it.address) }
-        val address = ip?.let { host -> open.ifEmpty { listOf(WebAdmin.WHATSAPP) }.joinToString("  ") { "http://$host:${port(this, it)}" } }
+        val address = ip?.let { host -> open.ifEmpty { listOf(WebAdmin.WHATSAPP) }.joinToString("  ") { address(this, it, host) } }
         val notification = builder
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setContentTitle(if (waiting) UiText.get(R.string.waex_ui_web_waiting, "WAEX Web waits for a home Wi-Fi")
@@ -236,6 +236,14 @@ class WebKeepAliveService : Service() {
         }
 
         fun enabled(context: Context, pkg: String): Boolean = setting(context, pkg, PREF_KEY) == true && installed(context, pkg)
+
+        fun httpsOn(context: Context, pkg: String): Boolean = setting(context, pkg, "web_https") == true
+
+        /** The address a computer opens: the encrypted one when HTTPS is on. */
+        fun address(context: Context, pkg: String, host: String): String {
+            val port = port(context, pkg)
+            return if (httpsOn(context, pkg)) "https://$host:${WebTls.portFor(port)}" else "http://$host:$port"
+        }
 
         fun enabled(context: Context): Boolean = WebAdmin.PACKAGES.any { enabled(context, it) }
 

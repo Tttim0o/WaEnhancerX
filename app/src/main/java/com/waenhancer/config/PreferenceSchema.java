@@ -523,6 +523,7 @@ public final class PreferenceSchema {
         add(entries, "web_access_port", Type.INT, Sensitivity.PUBLIC_SETTING, Store.PUBLIC);
         add(entries, "web_merge_accounts", Type.BOOLEAN, Sensitivity.PUBLIC_SETTING, Store.PUBLIC);
         add(entries, "web_wifi_only", Type.BOOLEAN, Sensitivity.PUBLIC_SETTING, Store.PUBLIC);
+        add(entries, "web_https", Type.BOOLEAN, Sensitivity.PUBLIC_SETTING, Store.PUBLIC);
 
         ENTRIES = Collections.unmodifiableMap(entries);
 

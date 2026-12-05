@@ -56,8 +56,27 @@ class WebData(private val app: Context, private val account: WebAccounts.Account
         0L
     }
 
+    /** Changes whenever WhatsApp writes messages or chats (statuses not included). */
+    fun messageRevision(): Long = try {
+        db().rawQuery("PRAGMA data_version", null).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+    } catch (_: Throwable) {
+        0L
+    }
+
+    /** The folders WhatsApp writes its message and status databases to; watched for changes. */
+    fun databaseFolders(): List<File> {
+        val result = LinkedHashSet<File>()
+        try {
+            (if (account != null) account.dbFile else MessageStore.findMsgstoreDbFile(app))?.parentFile?.let(result::add)
+        } catch (_: Throwable) {}
+        try {
+            File(account?.dataDir ?: MessageStore.findAccountDataDir(app), "databases").takeIf { it.isDirectory }?.let(result::add)
+        } catch (_: Throwable) {}
+        return result.toList()
+    }
+
     /** Changes when a status is added, seen or removed. */
-    private fun statusRevision(): Long = try {
+    fun statusRevision(): Long = try {
         statusDb()?.rawQuery("PRAGMA data_version", null)?.use { c -> if (c.moveToFirst()) c.getLong(0) else 0L } ?: 0L
     } catch (_: Throwable) {
         0L

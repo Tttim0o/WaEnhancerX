@@ -1406,6 +1406,11 @@
     <string name="waex_ui_web_beta_title" formatted="false">"WAEX Web is in beta"</string>
     <string name="waex_ui_web_beta_message" formatted="false">"This feature is in beta, and may have bugs. Some parts may not work with every WhatsApp version, and things can change between updates. If something breaks, please report it."</string>
     <string name="waex_ui_web_beta_ok" formatted="false">"Got it"</string>
+    <string name="waex_ui_web_https" formatted="false">"Encrypted connection (HTTPS)"</string>
+    <string name="waex_ui_web_https_desc" formatted="false">"Nobody else on the Wi-Fi can read your chats. The browser warns once because the phone signs its own certificate: compare the fingerprint below, then continue to the page."</string>
+    <string name="waex_ui_web_fingerprint" formatted="false">"Certificate fingerprint (SHA-256). The browser shows the same one under the padlock or warning icon."</string>
+    <string name="waex_ui_web_https_failed" formatted="false">"HTTPS could not start on this phone. The page still works without encryption."</string>
+    <string name="waex_ui_web_https_restart" formatted="false">"Restart WhatsApp to switch HTTPS on."</string>
     <string name="waex_ui_bootloader_status" formatted="false">"Bootloader status"</string>
     <string name="waex_ui_boot_locked_verified" formatted="false">"Locked &amp; verified"</string>
     <string name="waex_ui_boot_unlocked" formatted="false">"Unlocked / not verified"</string>
