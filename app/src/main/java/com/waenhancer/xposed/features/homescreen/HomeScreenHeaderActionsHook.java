@@ -72,6 +72,8 @@ public class HomeScreenHeaderActionsHook extends BaseFeature {
     private static final int MENU_ID_DND           = 0x7EAE0003;
     private static final int MENU_ID_RESTART       = 0x7EAE0004;
     private static final int MENU_ID_SETTINGS      = 0x7EAE0005;
+    private static final int MENU_ID_NUMBER_CHAT = 0x7EA0E101;
+    private static final int MENU_ID_SENT_VIEW_ONCE = 0x7EA0E102;
     /** Separate-mode: the single WAEX shield toolbar button */
     private static final int MENU_ID_WAEX_TOOLBAR  = 0x7EAE0006;
     private static final int MENU_ID_ARCHIVED      = 0x7EAE0007;
@@ -468,6 +470,8 @@ public class HomeScreenHeaderActionsHook extends BaseFeature {
         menu.removeItem(MENU_ID_DND);
         menu.removeItem(MENU_ID_RESTART);
         menu.removeItem(MENU_ID_SETTINGS);
+        menu.removeItem(MENU_ID_NUMBER_CHAT);
+        menu.removeItem(MENU_ID_SENT_VIEW_ONCE);
         menu.removeItem(MENU_ID_ARCHIVED);
         menu.removeItem(MENU_ID_LOCKED);
         menu.removeItem(ChatExportHook.MENU_ITEM_ALL_ID);
@@ -590,6 +594,18 @@ public class HomeScreenHeaderActionsHook extends BaseFeature {
             item.setShowAsAction(showAsAction);
             item.setOnMenuItemClickListener(mi -> handleItemSelected(mi, activity));
         }
+
+        if (isEnabled("direct_chat_dialer", false)) {
+            MenuItem item = target.add(Menu.NONE, MENU_ID_NUMBER_CHAT, Menu.NONE, UiText.get(R.string.waex_ui_number_chat_title, "Chat with a number"));
+            item.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+            item.setOnMenuItemClickListener(mi -> { if (activity != null) WaexExtraActions.openNumberDialog(activity); return true; });
+        }
+
+        if (isEnabled("view_once_sent", false)) {
+            MenuItem item = target.add(Menu.NONE, MENU_ID_SENT_VIEW_ONCE, Menu.NONE, UiText.get(R.string.waex_ui_view_once_sent_title, "Sent view once"));
+            item.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+            item.setOnMenuItemClickListener(mi -> { if (activity != null) WaexExtraActions.showSentViewOnce(activity); return true; });
+        }
         appendRecoveryEntries(target, activity);
     }
 
@@ -650,7 +666,8 @@ public class HomeScreenHeaderActionsHook extends BaseFeature {
     private boolean hasNormalWaexAction() {
         return isEnabled("ghostmode", false) || isEnabled("freezelastseen", false)
                 || isEnabled("show_dndmode", false) || isEnabled("restartbutton", false)
-                || isEnabled("open_wae", false);
+                || isEnabled("open_wae", false)
+                || isEnabled("direct_chat_dialer", false) || isEnabled("view_once_sent", false);
     }
 
     /** Returns true if at least one injected item should be visible. */

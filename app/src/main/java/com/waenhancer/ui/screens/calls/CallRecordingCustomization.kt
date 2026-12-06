@@ -133,6 +133,7 @@ fun CallRecordingBehaviourCustomization(autoStart: Boolean) {
     var direction by remember(epoch) { mutableStateOf(prefs.getString("call_recording_direction", "both") ?: "both") }
     var minimum by remember(epoch) { mutableStateOf(prefs.getString("call_recording_min_seconds", "0") ?: "0") }
     var toast by remember(epoch) { mutableStateOf(prefs.getBoolean("call_recording_saved_toast", true)) }
+    var bothSides by remember(epoch) { mutableStateOf(prefs.getBoolean("call_recording_whatsapp_audio", true)) }
 
     CustomizationCard(UiText.get(R.string.waex_ui_call_recording_behaviour, "RECORDING BEHAVIOUR")) {
         ChoiceRow(UiText.get(R.string.waex_ui_call_quality, "Quality"), quality, listOf(
@@ -154,6 +155,10 @@ fun CallRecordingBehaviourCustomization(autoStart: Boolean) {
             "0" to UiText.get(R.string.waex_ui_keep_all, "Keep all"), "5" to "5 s", "15" to "15 s", "30" to "30 s"
         )) { minimum = it; prefs.putString("call_recording_min_seconds", it) }
         Divider()
+        SwitchRow(UiText.get(R.string.waex_ui_call_both_sides, "Record both sides from WhatsApp's audio"),
+            UiText.get(R.string.waex_ui_call_both_sides_desc, "Takes the sound straight from the call, so the other person is recorded too. If this WhatsApp version does not allow it, the microphone is used after 3 seconds."), bothSides) {
+            bothSides = it; prefs.putBoolean("call_recording_whatsapp_audio", it)
+        }
         SwitchRow(UiText.get(R.string.waex_ui_call_saved_toast, "Say when a recording is saved"),
             UiText.get(R.string.waex_ui_call_saved_toast_desc, "A short message with the length after the call."), toast) {
             toast = it; prefs.putBoolean("call_recording_saved_toast", it)

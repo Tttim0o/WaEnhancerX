@@ -1411,6 +1411,23 @@
     <string name="waex_ui_web_fingerprint" formatted="false">"Certificate fingerprint (SHA-256). The browser shows the same one under the padlock or warning icon."</string>
     <string name="waex_ui_web_https_failed" formatted="false">"HTTPS could not start on this phone. The page still works without encryption."</string>
     <string name="waex_ui_web_https_restart" formatted="false">"Restart WhatsApp to switch HTTPS on."</string>
+    <string name="waex_ui_number_chat_title" formatted="false">"Chat with a number"</string>
+    <string name="waex_ui_number_chat_note" formatted="false">"Write the number with the country code. To call, open the chat and tap the call button."</string>
+    <string name="waex_ui_number_chat_open" formatted="false">"Open chat"</string>
+    <string name="waex_ui_number_chat_invalid" formatted="false">"Add the country code, for example +421…"</string>
+    <string name="waex_ui_number_chat_failed" formatted="false">"WhatsApp could not open this chat."</string>
+    <string name="waex_ui_view_once_sent_title" formatted="false">"Sent view once"</string>
+    <string name="waex_ui_view_once_sent_empty" formatted="false">"No view once photos or videos sent from this phone."</string>
+    <string name="waex_ui_view_once_sent_gone" formatted="false">"no longer on this phone"</string>
+    <string name="waex_ui_view_once_sent_gone_long" formatted="false">"WhatsApp no longer keeps this file on the phone."</string>
+    <string name="waex_ui_photo" formatted="false">"Photo"</string>
+    <string name="waex_ui_video" formatted="false">"Video"</string>
+    <string name="waex_ui_number_chat_sub" formatted="false">"Message a number that is not in your contacts"</string>
+    <string name="waex_ui_view_once_sent_sub" formatted="false">"Photos and videos you sent as view once"</string>
+    <string name="waex_ui_audio_as_voice_converting" formatted="false">"Converting to a voice note…"</string>
+    <string name="waex_ui_audio_as_voice_failed" formatted="false">"Could not convert, sending as an audio file"</string>
+    <string name="waex_ui_call_both_sides" formatted="false">"Record both sides from WhatsApp's audio"</string>
+    <string name="waex_ui_call_both_sides_desc" formatted="false">"Takes the sound straight from the call, so the other person is recorded too. If this WhatsApp version does not allow it, the microphone is used after 3 seconds."</string>
     <string name="waex_ui_bootloader_status" formatted="false">"Bootloader status"</string>
     <string name="waex_ui_boot_locked_verified" formatted="false">"Locked &amp; verified"</string>
     <string name="waex_ui_boot_unlocked" formatted="false">"Unlocked / not verified"</string>

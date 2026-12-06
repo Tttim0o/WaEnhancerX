@@ -99,7 +99,7 @@ fun MediaStatusHubScreen(targetEpoch: Int = 0) {
     val mediaKeys = remember {
         listOf(
             "statusdowload", "status_downloader", "videoquality", "imagequality",
-            "media_upload_quality", "send_audio_as_voice_status", "status_video_splitter", "file_size_spoofer",
+            "media_upload_quality", "send_audio_as_voice_status", "audio_as_voice", "status_video_splitter", "file_size_spoofer",
             "download_profile", "download_video_note",
             "downloadviewonce", "download_view_once", "media_preview", "enable_media_preview",
             "parallel_downloading"

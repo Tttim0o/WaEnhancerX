@@ -4,6 +4,15 @@ import com.waenhancer.app.R;
 import com.waenhancer.utils.UiText;
 
 import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import com.waenhancer.xposed.utils.ActivityTracker;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
@@ -52,6 +61,7 @@ public class CallPrivacyHook extends BaseFeature {
     private static final String PREF_KEY_PRIVACY = "call_privacy";
     private static final String PREF_KEY_TYPE = "call_type";
     private static final String PREF_KEY_CALL_INFO = "call_info";
+    private static final String PREF_KEY_CALL_INFO_POPUP = "call_info_popup";
     private static final String PREF_KEY_BLOCK_NOTICE = "call_block_notification_enabled";
 
     private Object mVoipManagerInstance = null;
@@ -471,8 +481,56 @@ public class CallPrivacyHook extends BaseFeature {
 
         String callSummary = sb.toString().trim();
         if (!callSummary.isEmpty()) {
-            showNotification(UiText.get(R.string.waex_ui_call_information, "Call Information"), callSummary);
+            String title = UiText.get(R.string.waex_ui_call_information, "Call Information");
+            // Some phones cut long notifications short, so the details can come as a window instead.
+            if (prefs.getBoolean(PREF_KEY_CALL_INFO_POPUP, false)) {
+                showCallInfoWindow(title, callSummary);
+            } else {
+                showNotification(title, callSummary);
+            }
         }
+    }
+
+    /**
+     * Shows the details in a window over WhatsApp. The call screen is closing when the details
+     * arrive, so the window waits a moment and goes to whatever screen is on top then. When
+     * WhatsApp is not on screen at all, the notification is used instead.
+     */
+    private void showCallInfoWindow(String title, String content) {
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            try {
+                Activity activity = ActivityTracker.getCurrentActivity();
+                if (activity == null || activity.isFinishing() || activity.isDestroyed() || !activity.hasWindowFocus()) {
+                    showNotification(title, content);
+                    return;
+                }
+                TextView text = new TextView(activity);
+                text.setText(content);
+                text.setTextIsSelectable(true);
+                text.setTextSize(15f);
+                int pad = (int) (20 * activity.getResources().getDisplayMetrics().density);
+                text.setPadding(pad, pad / 2, pad, 0);
+                // Long details must scroll instead of pushing the buttons off a small screen.
+                ScrollView scroll = new ScrollView(activity);
+                scroll.addView(text);
+                new AlertDialog.Builder(activity)
+                        .setTitle(title)
+                        .setView(scroll)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .setNeutralButton(UiText.get(R.string.waex_ui_copy, "Copy"), (d, w) -> {
+                            try {
+                                ClipboardManager clipboard =
+                                        activity.getSystemService(ClipboardManager.class);
+                                if (clipboard != null) {
+                                    clipboard.setPrimaryClip(ClipData.newPlainText(title, content));
+                                }
+                            } catch (Throwable ignored) { HookErrors.swallowed("CallPrivacyHook", ignored); }
+                        })
+                        .show();
+            } catch (Throwable t) {
+                showNotification(title, content);
+            }
+        }, 900);
     }
 
     private void showBlockedCallNotification(String callerJid, String reason) {

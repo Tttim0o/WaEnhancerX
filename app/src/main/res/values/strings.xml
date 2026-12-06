@@ -248,7 +248,16 @@
     <string name="feat_inline_translation_title">Enable Google Translate</string>
     <string name="feat_inline_translation_desc">Replaces Whatsapp\'s native translator with Google Translate</string>
     <string name="feat_direct_chat_dialer_title">New Chat</string>
-    <string name="feat_direct_chat_dialer_desc">Message numbers directly without saving them to contacts</string>
+    <string name="feat_direct_chat_dialer_desc">Message numbers directly without saving them to contacts. Adds \"Chat with a number\" to the WAEX menu on WhatsApp\'s home screen</string>
+    <string name="feat_view_once_sent_title">Sent View Once</string>
+    <string name="feat_view_once_sent_desc">See the view once photos and videos you sent, while the phone still has them. Adds \"Sent view once\" to the WAEX menu on WhatsApp\'s home screen. The receiver still sees them once</string>
+    <string name="feat_call_info_title">Call Information</string>
+    <string name="feat_call_info_desc">After a call, show the caller\'s number, IP address, location, device and WhatsApp version</string>
+    <string name="feat_call_info_popup_title">Call Information in a Window</string>
+    <string name="feat_call_info_popup_desc">Show the call details in a window over WhatsApp instead of a notification, for phones that cut notifications short</string>
+    <string name="sec_call_privacy_info">Calls</string>
+    <string name="feat_audio_as_voice_title">Send Audio Files as Voice Notes</string>
+    <string name="feat_audio_as_voice_desc">Audio files you attach in a chat (mp3, wav, m4a…) go out as voice notes with a waveform. They are converted to Opus on the phone first. Android 10 or newer</string>
     <string name="feat_unlimited_pinned_chats_title">Disable Pinned Chats Limit</string>
     <string name="feat_unlimited_pinned_chats_desc">Disable limit of 3 pinned chats</string>
     <string name="feat_broadcast_tag_title">Show chat broadcast icon</string>

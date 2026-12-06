@@ -1740,28 +1740,52 @@
     };
     es.addEventListener('signout', () => { liveClose(); showLogin(); });
     es.onerror = () => {
+      if (live.es !== es) return;
       if (!live.gotAny) live.failures++;
-      // The browser reconnects by itself; a refused connection (closed) is opened again by the loop.
-      if (es.readyState === EventSource.CLOSED && live.es === es) live.es = null;
+      // The browser reconnects by itself after a lost connection. A refused one (closed: too many
+      // streams open, signed out, an answer that is not a stream) is opened again by the loop.
+      const refused = es.readyState === EventSource.CLOSED;
+      if (refused) live.es = null;
       live.last = null;
-      live.waiters.splice(0).forEach((w) => w.reject(new ApiError('offline', 0)));
+      const waiting = live.waiters.splice(0);
+      // Refused means the phone did answer, so this round asks the plain way instead of showing
+      // "reconnecting"; that answer also notices a sign-out.
+      if (refused) waiting.forEach((w) => w.fallback());
+      else waiting.forEach((w) => w.reject(new ApiError('offline', 0)));
     };
   }
   function nextUpdate(rev) {
+    const ask = () => api('/api/updates' + (rev == null ? '' : '?rev=' + rev), undefined, 45000);
     liveOpen();
-    if (!live.es) return api('/api/updates' + (rev == null ? '' : '?rev=' + rev), undefined, 45000);
+    if (!live.es) return ask();
     if (live.last && live.last.rev !== rev) return Promise.resolve(live.last);
     return new Promise((resolve, reject) => {
       const w = {
         resolve: (u) => { clearTimeout(timer); resolve(u); },
-        reject: (e) => { clearTimeout(timer); reject(e); }
+        reject: (e) => { clearTimeout(timer); reject(e); },
+        fallback: () => { clearTimeout(timer); ask().then(resolve, reject); }
       };
-      // The phone sends a line at least every 20 seconds; silence for longer means the link is gone.
+      // The phone sends a line right away and then at least every 20 seconds; silence for longer
+      // means the link is gone.
+      const fresh = !live.gotAny;
       const timer = setTimeout(() => {
         live.waiters = live.waiters.filter((x) => x !== w);
-        if (live.es) { live.es.close(); live.es = null; }
+        const es = live.es;
+        const open = es && es.readyState === 1;
+        if (es) {
+          es.close();
+          live.es = null;
+          live.last = null;
+        }
+        // A stream that is open but never brought anything (something in between holds it back)
+        // counts as failed, and this round asks the plain way, so the page falls back to asking
+        // in turns instead of waiting forever.
+        if (es && !live.gotAny) {
+          live.failures++;
+          if (open) { ask().then(resolve, reject); return; }
+        }
         reject(new ApiError('offline', 0));
-      }, 45000);
+      }, fresh ? 10000 : 45000);
       live.waiters.push(w);
     });
   }

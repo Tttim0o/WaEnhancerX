@@ -47,6 +47,8 @@ public final class CallRecordingHook extends BaseFeature {
     private static final String MIN_SECONDS = "call_recording_min_seconds";
     private static final String QUALITY = "call_recording_quality";
     private static final String SAVED_TOAST = "call_recording_saved_toast";
+    /** Record from WhatsApp's own call audio (both sides) before falling back to the microphone. */
+    private static final String WHATSAPP_AUDIO = "call_recording_whatsapp_audio";
 
     private final AtomicBoolean recording = new AtomicBoolean(false);
     private final ScheduledThreadPoolExecutor worker = createWorker();
@@ -74,6 +76,9 @@ public final class CallRecordingHook extends BaseFeature {
     };
     private volatile ScheduledFuture<?> pendingStart;
     private volatile MediaRecorder recorder;
+    /** Both sides of the call, copied from WhatsApp's own audio; null when the microphone is used. */
+    private volatile CallAudioTap tap;
+    private volatile ScheduledFuture<?> tapCheck;
     private volatile ParcelFileDescriptor destination;
     private volatile String outputPath;
     private volatile String outputName;
@@ -330,41 +335,94 @@ public final class CallRecordingHook extends BaseFeature {
             outputPath = response.getString("path");
             if (destination == null) throw new IllegalStateException("Could not open output file");
 
-            boolean preferCallAudio = prefs.getBoolean("call_recording_use_root", false);
-            int[] sources = preferCallAudio
-                    ? new int[]{MediaRecorder.AudioSource.VOICE_CALL,
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC}
-                    : new int[]{MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_CALL};
-            Throwable lastError = null;
-            for (int source : sources) {
-                if (!canRecord(expected)) throw new RecordingCancelledException();
-                try {
-                    recorder = createRecorder(source, destination.getFileDescriptor(), format, expected);
-                    recordingSince = android.os.SystemClock.elapsedRealtime();
-                    peakAmplitude = 0;
-                    MediaRecorder sampled = recorder;
-                    amplitudeSampler = worker.scheduleWithFixedDelay(() -> {
-                        try {
-                            if (recorder == sampled) peakAmplitude = Math.max(peakAmplitude, sampled.getMaxAmplitude());
-                        } catch (Throwable ignored) {}
-                    }, 1, 1, TimeUnit.SECONDS);
-                    diag("Recording: source " + sourceName(source) + ", " + format.extension.substring(1)
-                            + (preferCallAudio ? ", call audio preferred" : ""));
-                    return;
-                } catch (RecordingCancelledException cancelled) {
-                    throw cancelled;
-                } catch (Throwable failure) {
-                    lastError = failure;
-                    diag("Source " + sourceName(source) + " failed: " + describe(failure));
-                    releaseRecorder(false);
-                }
-            }
-            throw new IllegalStateException("No supported audio source", lastError);
+            if (startTap(expected, format)) return;
+            startMicrophone(expected, format);
         } catch (Throwable failure) {
             if (!(failure instanceof RecordingCancelledException)) {
                 diag("Start failed: " + describe(failure));
             }
+            recording.set(false);
+            closeDestination(true);
+        }
+    }
+
+    /**
+     * Records WhatsApp's own call audio (both sides). False when switched off or unavailable, so
+     * the microphone is used; a failure here never loses the recording.
+     */
+    private boolean startTap(Session expected, RecordingFormat format) {
+        // The preference is read first so a user who turned this off never loads the tap at all.
+        if (!prefs.getBoolean(WHATSAPP_AUDIO, true)) return false;
+        boolean opus = ".opus".equals(format.extension);
+        try {
+            if (!CallAudioTap.supported(opus)) return false;
+            CallAudioTap started = CallAudioTap.start(destination.getFileDescriptor(),
+                    format.sampleRate, format.bitRate, opus, worker);
+            tap = started;
+            recordingSince = android.os.SystemClock.elapsedRealtime();
+            peakAmplitude = 0;
+            diag("Recording: WhatsApp's own call audio (both sides), " + format.extension.substring(1));
+            // Some WhatsApp versions play calls natively; then nothing arrives and the microphone takes over.
+            tapCheck = worker.schedule(() -> useMicrophoneIfTapSilent(expected, started, format), 3, TimeUnit.SECONDS);
+            return true;
+        } catch (Throwable failure) {
+            CallAudioTap started = tap;
+            tap = null;
+            if (started != null) started.abandon();
+            diag("WhatsApp's call audio unavailable (" + describe(failure) + "), using the microphone");
+            return false;
+        }
+    }
+
+    /** Records with MediaRecorder; on its own this hears only this phone's side (issue #84). */
+    private void startMicrophone(Session expected, RecordingFormat format) throws Throwable {
+        boolean preferCallAudio = prefs.getBoolean("call_recording_use_root", false);
+        int[] sources = preferCallAudio
+                ? new int[]{MediaRecorder.AudioSource.VOICE_CALL,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC}
+                : new int[]{MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_CALL};
+        Throwable lastError = null;
+        for (int source : sources) {
+            if (!canRecord(expected)) throw new RecordingCancelledException();
+            try {
+                recorder = createRecorder(source, destination.getFileDescriptor(), format, expected);
+                recordingSince = android.os.SystemClock.elapsedRealtime();
+                peakAmplitude = 0;
+                MediaRecorder sampled = recorder;
+                amplitudeSampler = worker.scheduleWithFixedDelay(() -> {
+                    try {
+                        if (recorder == sampled) peakAmplitude = Math.max(peakAmplitude, sampled.getMaxAmplitude());
+                    } catch (Throwable ignored) {}
+                }, 1, 1, TimeUnit.SECONDS);
+                diag("Recording: source " + sourceName(source) + ", " + format.extension.substring(1)
+                        + (preferCallAudio ? ", call audio preferred" : ""));
+                return;
+            } catch (RecordingCancelledException cancelled) {
+                throw cancelled;
+            } catch (Throwable failure) {
+                lastError = failure;
+                diag("Source " + sourceName(source) + " failed: " + describe(failure));
+                releaseRecorder(false);
+            }
+        }
+        throw new IllegalStateException("No supported audio source", lastError);
+    }
+
+    private synchronized void useMicrophoneIfTapSilent(Session expected, CallAudioTap candidate, RecordingFormat format) {
+        if (tap != candidate || !recording.get()) return;
+        if (candidate.hasAudio()) {
+            diag("WhatsApp's call audio arrives: both sides are recorded");
+            return;
+        }
+        candidate.abandon();
+        tap = null;
+        diag("No call audio reached WAEX on this WhatsApp version, using the microphone instead");
+        try {
+            if (destination == null) throw new IllegalStateException("output closed");
+            startMicrophone(expected, format);
+        } catch (Throwable failure) {
+            if (!(failure instanceof RecordingCancelledException)) diag("Start failed: " + describe(failure));
             recording.set(false);
             closeDestination(true);
         }
@@ -393,6 +451,10 @@ public final class CallRecordingHook extends BaseFeature {
 
     private synchronized void stopRecorder(String reason) {
         if (!recording.getAndSet(false)) return;
+        if (tapCheck != null) tapCheck.cancel(false);
+        tapCheck = null;
+        CallAudioTap tapped = tap;
+        tap = null;
         MediaRecorder active = recorder;
         recorder = null;
         if (amplitudeSampler != null) amplitudeSampler.cancel(false);
@@ -401,7 +463,11 @@ public final class CallRecordingHook extends BaseFeature {
         boolean valid = false;
         long seconds = (android.os.SystemClock.elapsedRealtime() - recordingSince) / 1000;
         try {
-            if (active != null) {
+            if (tapped != null) {
+                valid = tapped.finish();
+                peakAmplitude = Math.max(peakAmplitude, tapped.peakLevel());
+                if (!valid) diag("No call audio arrived, nothing to keep");
+            } else if (active != null) {
                 active.stop();
                 valid = true;
             }
