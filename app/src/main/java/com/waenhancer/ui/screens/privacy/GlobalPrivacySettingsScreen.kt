@@ -129,6 +129,7 @@ fun GlobalPrivacySettingsScreen(
         "anti_revoke_deletion_defense" -> WaexIcons.Refresh
         "security_vault" -> WaexIcons.Folder
         "home_menu_shortcuts" -> WaexIcons.GridView
+        "call_privacy_info" -> WaexIcons.Smartphone
         "message_controls" -> WaexIcons.Settings
         "chat_navigation_shortcuts" -> WaexIcons.ChevronRight
         "chat_group_utilities" -> WaexIcons.AutoAwesome
@@ -188,7 +189,7 @@ fun GlobalPrivacySettingsScreen(
             "ghostmode_enabled", "ghostmode", "ghostmode_t", "ghostmode_r", "typing_privacy",
             "hide_read_receipts", "hideread_group", "blueonreply", "seentick", "hide_delivery_receipts", "hide_seen_receipts", "hideonceseen", "seen_trace",
             "stealth_status_view", "autonext_status", "toast_viewed_status",
-            "anti_view_once", "downloadviewonce", "download_view_once",
+            "anti_view_once", "downloadviewonce", "download_view_once", "view_once_sent", "call_info", "call_info_popup",
             "bypass_screenshot_restriction",
             "anti_revoke", "show_as_deleted", "preserve_own_revoke", "antirevokestatus", "antidisappearing", "toastdeleted", "toast_viewed_message",
             "locked_chats_enhancer", "typearchive", "dnd_mode", "hide_chats", "locked_chats_message_notifications", "custom_privacy",

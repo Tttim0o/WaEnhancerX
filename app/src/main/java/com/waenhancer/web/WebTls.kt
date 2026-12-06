@@ -31,13 +31,19 @@ import javax.net.ssl.X509ExtendedKeyManager
  *
  * The key and certificate are kept in the same [WebStore] as the sign-ins, so they survive restarts
  * and account switches. A new pair is made shortly before the old one runs out (browsers do not
- * accept server certificates valid for more than about a year).
+ * accept server certificates valid for more than about a year), and when the phone has a Wi-Fi
+ * address the certificate does not name yet (WhatsApp often starts before the Wi-Fi is up).
  */
 class WebTls(private val store: WebStore, private val addresses: () -> List<ByteArray>) {
 
     private var key: PrivateKey? = null
     private var cert: X509Certificate? = null
+    /** The IPv4 addresses the certificate names, to notice when the phone got a new one. */
+    private var certIps: Set<String> = emptySet()
     private var context: SSLContext? = null
+    /** Bumped with every new pair; part of the alias so a handshake never mixes old and new. */
+    private var generation = 0
+    private val recent = LinkedHashMap<String, Pair<PrivateKey, X509Certificate>>()
 
     /** SHA-256 of the certificate as colon separated hex, the way browsers show it. */
     @get:Synchronized
@@ -48,19 +54,38 @@ class WebTls(private val store: WebStore, private val addresses: () -> List<Byte
             return digest.joinToString(":") { String.format("%02X", it.toInt() and 0xff) }
         }
 
+    /**
+     * The server socket lives as long as WhatsApp runs, so its key manager asks for the current
+     * pair on every handshake; a certificate renewed later is used without restarting anything.
+     */
     @Synchronized
     fun serverSocketFactory(): SSLServerSocketFactory {
         load()
         context?.let { return it.serverSocketFactory }
         val ctx = SSLContext.getInstance("TLS")
-        ctx.init(arrayOf<KeyManager>(OneKey(key!!, cert!!)), null, null)
+        ctx.init(arrayOf<KeyManager>(OneKey(this)), null, null)
         context = ctx
         return ctx.serverSocketFactory
     }
 
+    /** The alias of the pair to use now; made anew first when the old one is due. */
+    @Synchronized
+    private fun currentAlias(): String? = try {
+        load()
+        "$ALIAS-$generation"
+    } catch (_: Throwable) {
+        null
+    }
+
+    @Synchronized
+    private fun pairFor(alias: String?): Pair<PrivateKey, X509Certificate>? = alias?.let { recent[it] }
+
     @Synchronized
     private fun load() {
-        if (key != null && cert != null && !expiresSoon(cert!!)) return
+        val now = addresses().map { LanPolicy.format(it) }
+        if (key != null && cert != null && !expiresSoon(cert!!) && !addressMissing(now)) return
+        // The certificate made last time, also when it is no longer good enough to use.
+        var old = cert
         val saved = try {
             val k = store.get(KEY)?.let { Base64.decode(it, Base64.NO_WRAP) }
             val c = store.get(CERT)?.let { Base64.decode(it, Base64.NO_WRAP) }
@@ -68,24 +93,47 @@ class WebTls(private val store: WebStore, private val addresses: () -> List<Byte
                 val privateKey = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(k))
                 val certificate = CertificateFactory.getInstance("X.509")
                     .generateCertificate(c.inputStream()) as X509Certificate
-                (privateKey to certificate).takeIf { !expiresSoon(certificate) }
+                if (old == null) old = certificate
+                (privateKey to certificate).takeIf { !expiresSoon(certificate) && !addressMissing(now, ipsOf(certificate)) }
             } else null
         } catch (_: Throwable) {
             null
         }
-        val (privateKey, certificate) = saved ?: create().also { (k, c) ->
+        // A new certificate keeps the addresses of the old one, so a phone that moves between two
+        // networks does not get a new fingerprint every time.
+        val keep = old?.let { ipsOf(it) }.orEmpty()
+        val (privateKey, certificate) = saved ?: create((now + keep).distinct().take(MAX_IPS)).also { (k, c) ->
             store.put(KEY, Base64.encodeToString(k.encoded, Base64.NO_WRAP))
             store.put(CERT, Base64.encodeToString(c.encoded, Base64.NO_WRAP))
         }
         key = privateKey
         cert = certificate
-        context = null
+        certIps = ipsOf(certificate)
+        generation++
+        recent["$ALIAS-$generation"] = privateKey to certificate
+        // A handshake that just picked the previous alias may still ask for it.
+        while (recent.size > 2) recent.remove(recent.keys.first())
+    }
+
+    /**
+     * True when the phone has a Wi-Fi address the certificate does not name: a browser opening
+     * that address would see a second warning (wrong name) on top of the self-signed one.
+     */
+    private fun addressMissing(now: List<String>, ips: Set<String> = certIps): Boolean =
+        now.any { it !in ips }
+
+    private fun ipsOf(c: X509Certificate): Set<String> = try {
+        c.subjectAlternativeNames.orEmpty()
+            .filter { it.size >= 2 && it[0] == 7 && it[1] != "127.0.0.1" }
+            .map { it[1].toString() }.toSet()
+    } catch (_: Throwable) {
+        emptySet()
     }
 
     private fun expiresSoon(c: X509Certificate): Boolean =
         c.notAfter.time - System.currentTimeMillis() < 14L * DAY_MS
 
-    private fun create(): Pair<PrivateKey, X509Certificate> {
+    private fun create(ips: List<String>): Pair<PrivateKey, X509Certificate> {
         val generator = KeyPairGenerator.getInstance("EC")
         generator.initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
         val pair = generator.generateKeyPair()
@@ -95,7 +143,7 @@ class WebTls(private val store: WebStore, private val addresses: () -> List<Byte
             notBefore = Date(now - DAY_MS),
             notAfter = Date(now + VALID_DAYS * DAY_MS),
             publicKeyInfo = pair.public.encoded,
-            ips = addresses()
+            ips = ips.mapNotNull { parseIp(it) }
         )
         val signature = Signature.getInstance("SHA256withECDSA").run {
             initSign(pair.private)
@@ -107,17 +155,26 @@ class WebTls(private val store: WebStore, private val addresses: () -> List<Byte
         return pair.private to certificate
     }
 
-    /** Always answers with our one key and certificate. */
-    private class OneKey(private val key: PrivateKey, private val cert: X509Certificate) : X509ExtendedKeyManager() {
+    private fun parseIp(text: String): ByteArray? {
+        val parts = text.split('.')
+        if (parts.size != 4) return null
+        val bytes = parts.map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return null }
+        return ByteArray(4) { bytes[it].toByte() }
+    }
+
+    /** Always answers with the phone's one current key and certificate. */
+    private class OneKey(private val tls: WebTls) : X509ExtendedKeyManager() {
         override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
         override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String? = null
-        override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> = arrayOf(ALIAS)
+        override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? =
+            tls.currentAlias()?.let { arrayOf(it) }
+        // Conscrypt asks once per key type its cipher suites need ("RSA", "EC"; older versions "EC_EC").
         override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? =
-            if (keyType == null || keyType.startsWith("EC")) ALIAS else null
+            if (keyType == null || keyType.startsWith("EC")) tls.currentAlias() else null
         override fun chooseEngineServerAlias(keyType: String?, issuers: Array<out Principal>?, engine: SSLEngine?): String? =
             chooseServerAlias(keyType, issuers, null)
-        override fun getCertificateChain(alias: String?): Array<X509Certificate>? = if (alias == ALIAS) arrayOf(cert) else null
-        override fun getPrivateKey(alias: String?): PrivateKey? = if (alias == ALIAS) key else null
+        override fun getCertificateChain(alias: String?): Array<X509Certificate>? = tls.pairFor(alias)?.let { arrayOf(it.second) }
+        override fun getPrivateKey(alias: String?): PrivateKey? = tls.pairFor(alias)?.first
     }
 
     /** Just enough DER to write one self-signed server certificate. */
@@ -202,6 +259,7 @@ class WebTls(private val store: WebStore, private val addresses: () -> List<Byte
         private const val ALIAS = "waex"
         private const val DAY_MS = 24L * 60 * 60 * 1000
         private const val VALID_DAYS = 390L
+        private const val MAX_IPS = 32
 
         /** The HTTPS port next to a page's HTTP port. */
         fun portFor(httpPort: Int): Int = if (httpPort + 1000 <= 65535) httpPort + 1000 else httpPort - 1000

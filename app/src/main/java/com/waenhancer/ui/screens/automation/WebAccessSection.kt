@@ -261,7 +261,8 @@ private fun WebDevices(pkg: String, heading: String?) {
     )
     if (current["https"] == true) {
         val fingerprint = current["fingerprint"] as? String
-        if (fingerprint != null) {
+        // The encrypted port can fail on its own (for example when another app holds it).
+        if (fingerprint != null && current["httpsError"] == null) {
             Text(
                 text = UiText.get(R.string.waex_ui_web_fingerprint,
                     "Certificate fingerprint (SHA-256). The browser shows the same one under the padlock or warning icon."),

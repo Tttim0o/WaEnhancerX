@@ -46,7 +46,18 @@
     "keys": [
       "anti_view_once",
       "download_view_once",
+      "view_once_sent",
       "bypass_screenshot_restriction"
+    ]
+  },
+  {
+    "id": "call_privacy_info",
+    "tabIndex": 1,
+    "subTabId": "privacy",
+    "tabId": "privacy",
+    "keys": [
+      "call_info",
+      "call_info_popup"
     ]
   },
   {
@@ -146,6 +157,7 @@
       "status_downloader",
       "media_upload_quality",
       "send_audio_as_voice_status",
+      "audio_as_voice",
       "status_video_splitter",
       "file_size_spoofer"
     ],

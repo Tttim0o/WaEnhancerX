@@ -62,6 +62,7 @@ import com.waenhancer.xposed.features.customization.TextStatusComposerHook;
 import com.waenhancer.xposed.features.homescreen.ChatListCustomizationsHook;
 import com.waenhancer.xposed.features.homescreen.HomeScreenHeaderActionsHook;
 import com.waenhancer.xposed.features.media.CallRecordingHook;
+import com.waenhancer.xposed.features.media.AudioAsVoiceHook;
 import com.waenhancer.xposed.features.media.DownloadViewOnceHook;
 import com.waenhancer.xposed.features.media.MediaPreviewHook;
 import com.waenhancer.xposed.features.media.MediaQualityBypassHook;
@@ -443,7 +444,9 @@ public final class FeatureRegistry {
                         || prefs.getBoolean("restartbutton", false)
                         || prefs.getBoolean("open_wae", false)
                         || prefs.getBoolean("archive_open_via_menu", true)
-                        || prefs.getBoolean("archive_open_via_title_long_press", true),
+                        || prefs.getBoolean("archive_open_via_title_long_press", true)
+                        || prefs.getBoolean("direct_chat_dialer", false)
+                        || prefs.getBoolean("view_once_sent", false),
                 () -> new HomeScreenHeaderActionsHook(context, classLoader, prefs));
 
         registerFeature(com.waenhancer.xposed.features.homescreen.MergedInboxHook.class, "Customization",
@@ -487,6 +490,10 @@ public final class FeatureRegistry {
         registerFeature(CallRecordingHook.class, "Media",
                 () -> prefs.getBoolean("call_recording_enabled", false),
                 () -> new CallRecordingHook(context, classLoader, prefs));
+
+        registerFeature(AudioAsVoiceHook.class, "Media",
+                () -> prefs.getBoolean(AudioAsVoiceHook.PREF, false),
+                () -> new AudioAsVoiceHook(context, classLoader, prefs));
 
         registerFeature(ProfilePhotoDownloadHook.class, "Media",
                 () -> prefs.getBoolean("download_profile", false),

@@ -275,7 +275,9 @@ final class WaexQuickActionsSheet {
 
         // ── Action tiles section ─────────────────────────────────────────────
         boolean hasActions = prefs.getBoolean("restartbutton", false)
-                || prefs.getBoolean("open_wae", false);
+                || prefs.getBoolean("open_wae", false)
+                || prefs.getBoolean("direct_chat_dialer", false)
+                || prefs.getBoolean("view_once_sent", false);
 
         if (hasActions) {
             addDivider(content, activity, dividerColor);
@@ -289,6 +291,22 @@ final class WaexQuickActionsSheet {
                             dialog.dismiss();
                             if (onRestart != null) onRestart.run();
                         });
+            }
+
+            if (prefs.getBoolean("direct_chat_dialer", false)) {
+                addTileRow(content, activity,
+                        UiText.get(R.string.waex_ui_number_chat_title, "Chat with a number"),
+                        UiText.get(R.string.waex_ui_number_chat_sub, "Message a number that is not in your contacts"),
+                        finalPrimaryText, finalSecondaryText,
+                        () -> { dialog.dismiss(); WaexExtraActions.openNumberDialog(activity); });
+            }
+
+            if (prefs.getBoolean("view_once_sent", false)) {
+                addTileRow(content, activity,
+                        UiText.get(R.string.waex_ui_view_once_sent_title, "Sent view once"),
+                        UiText.get(R.string.waex_ui_view_once_sent_sub, "Photos and videos you sent as view once"),
+                        finalPrimaryText, finalSecondaryText,
+                        () -> { dialog.dismiss(); WaexExtraActions.showSentViewOnce(activity); });
             }
 
             if (prefs.getBoolean("open_wae", false)) {
