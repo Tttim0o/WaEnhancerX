@@ -53,6 +53,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,6 +77,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,7 +93,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
+import com.waenhancer.calls.CallRecordingRules
 import com.waenhancer.calls.CallRecordingStore
+import com.waenhancer.calls.RecordingTranscriber
+import com.waenhancer.ui.components.WaexCircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.rememberModalBottomSheetState
 import com.waenhancer.ui.components.WaexModalBottomSheet
@@ -107,6 +112,7 @@ import com.waenhancer.ui.navigation.LocalWaexPreferenceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.DateFormat
 import java.text.SimpleDateFormat
@@ -129,6 +135,16 @@ data class RecordedCallItem(
     val direction: String,
     val targetPackage: String
 )
+
+/** What the recordings list needs from a stored transcript; read from CallRecordingStore.transcripts(). */
+private data class RecordingTranscriptUi(
+    val status: String,
+    val text: String?,
+    val error: String?,
+    val updatedAt: Long
+)
+
+private val PENDING_TRANSCRIPT_STATUSES = setOf("queued", "working")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -199,6 +215,61 @@ fun CallsHubScreen() {
     var recordingsPendingDelete by remember { mutableStateOf<List<RecordedCallItem>>(emptyList()) }
     var recordingSearchQuery by remember { mutableStateOf("") }
     var recordingAppFilter by remember { mutableStateOf("all") }
+    var recordingTranscripts by remember { mutableStateOf<Map<String, RecordingTranscriptUi>>(emptyMap()) }
+    // Paths the user asked to transcribe -> request time, so the row shows "queued" until the store catches up.
+    var transcriptRequests by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    // Re-read when switching tabs so edits made in the settings tab show on the recordings.
+    var recordingAlways by remember(prefManager.targetEpoch, selectedTab) {
+        mutableStateOf(prefManager.getString(CallRecordingRules.PREF_ALWAYS, "") ?: "")
+    }
+    var recordingNever by remember(prefManager.targetEpoch, selectedTab) {
+        mutableStateOf(prefManager.getString(CallRecordingRules.PREF_NEVER, "") ?: "")
+    }
+    val coroutineScope = rememberCoroutineScope()
+
+    fun readTranscripts(): Map<String, RecordingTranscriptUi> {
+        val stored = runCatching {
+            CallRecordingStore.get(context).transcripts().mapValues { (_, t) ->
+                RecordingTranscriptUi(t.status, t.text, t.error, t.updatedAt)
+            }
+        }.getOrDefault(emptyMap())
+        val now = System.currentTimeMillis()
+        val merged = stored.toMutableMap()
+        // A request is shown as queued until the store has a newer state, at most for a minute.
+        transcriptRequests.forEach { (path, requestedAt) ->
+            val current = stored[path]
+            if (now - requestedAt < 60_000L && (current == null || current.updatedAt < requestedAt)) {
+                merged[path] = RecordingTranscriptUi("queued", null, null, requestedAt)
+            }
+        }
+        return merged
+    }
+
+    fun requestTranscript(item: RecordedCallItem) {
+        val path = item.file.absolutePath
+        val now = System.currentTimeMillis()
+        transcriptRequests = transcriptRequests + (path to now)
+        recordingTranscripts = recordingTranscripts + (path to RecordingTranscriptUi("queued", null, null, now))
+        val appContext = context.applicationContext
+        val target = item.targetPackage.takeIf { it.isNotBlank() && it != "unknown" }
+        coroutineScope.launch(Dispatchers.IO) {
+            runCatching { RecordingTranscriber.enqueue(appContext, path, target) }
+        }
+    }
+
+    fun toggleRecordingRule(entry: String, always: Boolean) {
+        if (always) {
+            val on = entry in CallRecordingRules.parse(recordingAlways)
+            recordingAlways = if (on) CallRecordingRules.without(recordingAlways, entry) else CallRecordingRules.with(recordingAlways, entry)
+            if (!on) recordingNever = CallRecordingRules.without(recordingNever, entry)
+        } else {
+            val on = entry in CallRecordingRules.parse(recordingNever)
+            recordingNever = if (on) CallRecordingRules.without(recordingNever, entry) else CallRecordingRules.with(recordingNever, entry)
+            if (!on) recordingAlways = CallRecordingRules.without(recordingAlways, entry)
+        }
+        prefManager.putString(CallRecordingRules.PREF_ALWAYS, recordingAlways)
+        prefManager.putString(CallRecordingRules.PREF_NEVER, recordingNever)
+    }
 
     fun stopAudio() {
         try {
@@ -279,6 +350,7 @@ fun CallsHubScreen() {
         )
 
         val metadata = CallRecordingStore.get(context).all().associateBy { it.recordingPath }
+        recordingTranscripts = readTranscripts()
         val foundFiles = mutableListOf<File>()
         for (dir in searchDirs) {
             if (dir.exists() && dir.isDirectory) {
@@ -339,9 +411,21 @@ fun CallsHubScreen() {
 
     val visibleRecordings = recordingsList.filter { item ->
         val matchesApp = recordingAppFilter == "all" || item.targetPackage == recordingAppFilter
-        val matchesName = recordingSearchQuery.isBlank() ||
-            item.contactName.contains(recordingSearchQuery.trim(), ignoreCase = true)
+        val query = recordingSearchQuery.trim()
+        val matchesName = query.isEmpty() ||
+            item.contactName.contains(query, ignoreCase = true) ||
+            recordingTranscripts[item.file.absolutePath]?.text?.contains(query, ignoreCase = true) == true
         matchesApp && matchesName
+    }
+    // While a visible recording is being transcribed, re-read the store every few seconds.
+    val transcriptsPending = selectedTab == "recordings" && visibleRecordings.any {
+        recordingTranscripts[it.file.absolutePath]?.status in PENDING_TRANSCRIPT_STATUSES
+    }
+    LaunchedEffect(transcriptsPending) {
+        while (transcriptsPending) {
+            delay(3_000L)
+            recordingTranscripts = withContext(Dispatchers.IO) { readTranscripts() }
+        }
     }
     val recordingAppFilters = recordingsList
         .map { it.targetPackage }
@@ -1100,7 +1184,7 @@ fun CallsHubScreen() {
                                     WaexSearchBar(
                                         query = recordingSearchQuery,
                                         onQueryChange = { recordingSearchQuery = it },
-                                        placeholder = "Search by contact name"
+                                        placeholder = UiText.get(R.string.waex_ui_recordings_search_hint, "Search names and transcripts")
                                     )
                                     Row(
                                         modifier = Modifier
@@ -1434,6 +1518,32 @@ fun CallsHubScreen() {
                                                         }
                                                     }
                                                 }
+                                                val ruleEntry = remember(item.contactJid) { CallRecordingRules.entryFor(item.contactJid) }
+                                                if (ruleEntry != null) {
+                                                    Spacer(modifier = Modifier.height(10.dp))
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        RecordingRuleChip(
+                                                            label = UiText.get(R.string.waex_ui_call_rule_always, "Always record"),
+                                                            active = ruleEntry in CallRecordingRules.parse(recordingAlways),
+                                                            onClick = { toggleRecordingRule(ruleEntry, always = true) }
+                                                        )
+                                                        RecordingRuleChip(
+                                                            label = UiText.get(R.string.waex_ui_call_rule_never, "Never record"),
+                                                            active = ruleEntry in CallRecordingRules.parse(recordingNever),
+                                                            onClick = { toggleRecordingRule(ruleEntry, always = false) }
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                RecordingTranscriptBlock(
+                                                    transcript = recordingTranscripts[item.file.absolutePath],
+                                                    onTranscribe = { requestTranscript(item) },
+                                                    onCopy = { text ->
+                                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                                        clipboard?.setPrimaryClip(ClipData.newPlainText(item.contactName, text))
+                                                        Toast.makeText(context, UiText.get(R.string.waex_ui_transcript_copied, "Transcript copied"), Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
                                             }
                                         }
                                     }
@@ -1644,6 +1754,101 @@ fun CallsHubScreen() {
             onConfirm = { deleteRecordings(recordingsPendingDelete) }
         )
     }
+}
+
+@Composable
+private fun RecordingRuleChip(label: String, active: Boolean, onClick: () -> Unit) {
+    val colors = WaexTheme.colors
+    val radius = WaexTheme.radius
+    Box(
+        modifier = Modifier
+            .clip(radius.defaultShape)
+            .background(if (active) colors.primary.copy(alpha = 0.12f) else colors.surface)
+            .border(1.dp, if (active) colors.primary else colors.outlineVariant, radius.defaultShape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            color = if (active) colors.primary else colors.onSurface
+        )
+    }
+}
+
+/** Transcript of one recording: a button, progress, the text, or what went wrong. */
+@Composable
+private fun RecordingTranscriptBlock(
+    transcript: RecordingTranscriptUi?,
+    onTranscribe: () -> Unit,
+    onCopy: (String) -> Unit
+) {
+    val colors = WaexTheme.colors
+    val typography = WaexTheme.typography
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = UiText.get(R.string.waex_ui_transcript, "Transcript"),
+            style = typography.labelSm,
+            fontWeight = FontWeight.Bold,
+            color = colors.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        when (transcript?.status) {
+            null -> TranscriptAction(UiText.get(R.string.waex_ui_transcribe, "Transcribe"), onTranscribe)
+            "queued", "working" -> Row(verticalAlignment = Alignment.CenterVertically) {
+                WaexCircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = UiText.get(R.string.waex_ui_transcribing, "Transcribing…"),
+                    style = typography.bodySm,
+                    color = colors.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+            "done" -> {
+                val text = transcript?.text.orEmpty()
+                SelectionContainer {
+                    Text(text = text, style = typography.bodyMd, color = colors.onSurface, fontSize = 13.sp)
+                }
+                TranscriptAction(UiText.get(R.string.waex_ui_copy, "Copy")) { onCopy(text) }
+            }
+            "empty" -> {
+                Text(
+                    text = UiText.get(R.string.waex_ui_transcript_no_speech, "No speech found"),
+                    style = typography.bodySm,
+                    color = colors.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+                TranscriptAction(UiText.get(R.string.waex_ui_try_again, "Try again"), onTranscribe)
+            }
+            else -> {
+                Text(
+                    text = transcript?.error?.takeIf { it.isNotBlank() }
+                        ?: UiText.get(R.string.waex_ui_transcription_failed, "Transcription failed"),
+                    style = typography.bodySm,
+                    color = colors.error,
+                    fontSize = 12.sp
+                )
+                TranscriptAction(UiText.get(R.string.waex_ui_try_again, "Try again"), onTranscribe)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TranscriptAction(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = WaexTheme.colors.primary,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        modifier = Modifier
+            .clip(WaexTheme.radius.defaultShape)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp)
+    )
 }
 
 private fun readAudioDuration(file: File): Int {

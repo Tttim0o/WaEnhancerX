@@ -66,14 +66,73 @@ public final class TranscriptionRequestHandler {
     public static Bundle handle(@NonNull Context context, @NonNull Bundle extras, @Nullable String target) {
         Bundle result = new Bundle();
         if (!readBoolean(context, "voice_transcription", true, target)) {
-            result.putString(RESULT_ERROR, "Audio transcription is turned off in WAEX");
+            result.putString(RESULT_ERROR, TURNED_OFF);
             return result;
         }
         byte[] audio = extras.getByteArray(EXTRA_AUDIO);
         String fileName = extras.getString(EXTRA_FILE_NAME, "voice-note.opus");
+        try {
+            result.putString(RESULT_TEXT, transcribeLogged(context, audio, fileName, target, "app"));
+        } catch (TranscriptionClient.TranscriptionException e) {
+            result.putString(RESULT_ERROR, e.getMessage());
+        } catch (Exception e) {
+            // Network failures: report the kind of failure, never URLs or headers.
+            result.putString(RESULT_ERROR, networkError(e));
+        }
+        return result;
+    }
+
+    private static final String TURNED_OFF = "Audio transcription is turned off in WAEX";
+
+    /**
+     * Transcribes audio from inside the WAEX app (e.g. call recording chunks) with the provider
+     * configured for {@code target}. Blocking. Same size limits as {@link #handle}: remote
+     * providers reject audio over {@link TranscriptionClient#MAX_AUDIO_BYTES}.
+     *
+     * @return the transcript, empty when no speech was found
+     * @throws TranscriptionClient.TranscriptionException with a message the user may see
+     * @throws Exception for network failures; use {@link #networkError(Exception)} to show them
+     */
+    @NonNull
+    public static String transcribeInApp(@NonNull Context context, @NonNull byte[] audio,
+                                         @NonNull String fileName, @Nullable String target)
+            throws TranscriptionClient.TranscriptionException, Exception {
+        if (!readBoolean(context, "voice_transcription", true, target)) {
+            throw new TranscriptionClient.TranscriptionException(TURNED_OFF);
+        }
+        return transcribeLogged(context, audio, fileName, target, "calls");
+    }
+
+    /** A readable message for a non-{@code TranscriptionException} failure; never URLs or keys. */
+    @NonNull
+    public static String networkError(@NonNull Exception e) {
+        return "Network error (" + e.getClass().getSimpleName() + ")";
+    }
+
+    /** True when the configured provider is the on-device one (no upload size limit). */
+    public static boolean usesLocalProvider(@NonNull Context context, @Nullable String target) {
+        return TranscriptionClient.PROVIDER_LOCAL.equals(configFor(context, target).provider);
+    }
+
+    /** Target-scoped boolean setting, resolved like the settings UI saved it. */
+    public static boolean readBooleanSetting(@NonNull Context context, @NonNull String key, boolean fallback,
+                                             @Nullable String target) {
+        return readBoolean(context, key, fallback, target);
+    }
+
+    /** Target-scoped string setting, resolved like the settings UI saved it. */
+    @NonNull
+    public static String readStringSetting(@NonNull Context context, @NonNull String key, @NonNull String fallback,
+                                           @Nullable String target) {
+        return readString(context, key, fallback, target);
+    }
+
+    @NonNull
+    private static String transcribeLogged(Context context, @Nullable byte[] audio, String fileName,
+                                           @Nullable String target, String logSource) throws Exception {
         TranscriptionClient.Config config = configFor(context, target);
         long started = System.currentTimeMillis();
-        TranscriptionLog.add(context, "app", "Request: provider=" + config.provider
+        TranscriptionLog.add(context, logSource, "Request: provider=" + config.provider
                 + (TranscriptionClient.PROVIDER_LOCAL.equals(config.provider) ? " model=" + localModel(context, target) : "")
                 + " language=" + (config.language.isEmpty() ? "auto" : config.language)
                 + " audio=" + (audio == null ? 0 : audio.length / 1024) + " KB ." + extensionOf(fileName));
@@ -91,19 +150,17 @@ public final class TranscriptionRequestHandler {
                     SLOTS.release();
                 }
             }
-            result.putString(RESULT_TEXT, text);
-            TranscriptionLog.add(context, "app", "Done in " + (System.currentTimeMillis() - started)
+            TranscriptionLog.add(context, logSource, "Done in " + (System.currentTimeMillis() - started)
                     + " ms: " + (text.isEmpty() ? "no speech detected" : text.length() + " characters"));
+            return text;
         } catch (TranscriptionClient.TranscriptionException e) {
-            result.putString(RESULT_ERROR, e.getMessage());
-            TranscriptionLog.add(context, "app", "Failed after " + (System.currentTimeMillis() - started)
+            TranscriptionLog.add(context, logSource, "Failed after " + (System.currentTimeMillis() - started)
                     + " ms: " + e.getMessage());
+            throw e;
         } catch (Exception e) {
-            // Network failures: report the kind of failure, never URLs or headers.
-            result.putString(RESULT_ERROR, "Network error (" + e.getClass().getSimpleName() + ")");
-            TranscriptionLog.add(context, "app", "Failed: " + e.getClass().getName());
+            TranscriptionLog.add(context, logSource, "Failed: " + e.getClass().getName());
+            throw e;
         }
-        return result;
     }
 
     /**

@@ -13,7 +13,9 @@ import com.waenhancer.xposed.bridge.client.HookProviderIpc;
 import com.waenhancer.xposed.core.BaseFeature;
 import com.waenhancer.xposed.core.devkit.DexSearchEngine;
 import com.waenhancer.utils.ContactNameResolver;
+import com.waenhancer.calls.CallRecordingRules;
 import com.waenhancer.calls.RecordingOutputFiles;
+import com.waenhancer.utils.ContactIdentityPolicy;
 import com.waenhancer.xposed.utils.HookErrors;
 
 import org.luckypray.dexkit.query.FindClass;
@@ -237,8 +239,12 @@ public final class CallRecordingHook extends BaseFeature {
             if (newSession) {
                 session = new Session(callback, snapshot.callId, snapshot.peerJid,
                         snapshot.direction, System.currentTimeMillis());
-                diag("Call active (" + snapshot.direction + "); " + (autoStartFor(session)
-                        ? "recording starts in " + startDelaySeconds() + " s" : "no auto-start, use the button"));
+                boolean auto = autoStartFor(session);
+                CallRecordingRules.Rule rule = ruleFor(session);
+                String why = rule == CallRecordingRules.Rule.ALWAYS ? " (contact rule: always)"
+                        : rule == CallRecordingRules.Rule.NEVER ? " (contact rule: never)" : "";
+                diag("Call active (" + snapshot.direction + "); " + (auto
+                        ? "recording starts in " + startDelaySeconds() + " s" : "no auto-start, use the button") + why);
                 main.post(this::showButtonOnCallScreen);
             }
             if (!autoStartFor(session) || session.stoppedByUser) return;
@@ -260,13 +266,50 @@ public final class CallRecordingHook extends BaseFeature {
         }
     }
 
-    /** Auto-start is on, and this call's direction is one the user wants recorded by itself. */
+    /**
+     * Per-contact rules first (NEVER wins; ALWAYS records even with auto-start off or another
+     * direction), then auto-start is on and this call's direction is one the user wants.
+     */
     private boolean autoStartFor(Session current) {
+        CallRecordingRules.Rule rule = ruleFor(current);
+        if (rule == CallRecordingRules.Rule.NEVER) return false;
+        if (rule == CallRecordingRules.Rule.ALWAYS) return true;
         if (!isEnabled(AUTO_START, true)) return false;
         String wanted = prefs.getString(DIRECTION, "both");
         if ("incoming".equals(wanted)) return "incoming".equals(current.direction);
         if ("outgoing".equals(wanted)) return "outgoing".equals(current.direction);
         return true;
+    }
+
+    /** Decided once per call: the LID lookup opens msgstore.db, so it never repeats per event. */
+    private CallRecordingRules.Rule ruleFor(Session current) {
+        CallRecordingRules.Rule cached = current.rule;
+        if (cached != null) return cached;
+        CallRecordingRules.Rule rule = CallRecordingRules.Rule.DEFAULT;
+        try {
+            String always = prefs.getString(CallRecordingRules.PREF_ALWAYS, "");
+            String never = prefs.getString(CallRecordingRules.PREF_NEVER, "");
+            boolean anyRule = (always != null && !always.trim().isEmpty())
+                    || (never != null && !never.trim().isEmpty());
+            if (anyRule && current.peerJid != null) {
+                List<String> candidates = new ArrayList<>(2);
+                candidates.add(CallRecordingRules.entryFor(current.peerJid));
+                if (ContactIdentityPolicy.isLid(current.peerJid) || current.peerJid.endsWith("@lid")) {
+                    try {
+                        String phone = ContactNameResolver.INSTANCE.resolveLidToPhone(context, current.peerJid);
+                        if (phone != null && !phone.isEmpty()) candidates.add(phone);
+                    } catch (Throwable ignored) {
+                        // The rule then only matches the LID entry itself.
+                    }
+                }
+                rule = CallRecordingRules.decide(always, never, candidates);
+            }
+        } catch (Throwable failure) {
+            diag("Contact rules unavailable: " + failure.getClass().getSimpleName());
+            rule = CallRecordingRules.Rule.DEFAULT;
+        }
+        current.rule = rule;
+        return rule;
     }
 
     private int startDelaySeconds() {
@@ -707,6 +750,8 @@ public final class CallRecordingHook extends BaseFeature {
         final String callId;
         /** Set when the user stopped recording with the button during this call. */
         volatile boolean stoppedByUser;
+        /** Per-contact recording rule, decided on first use and kept for the whole call. */
+        volatile CallRecordingRules.Rule rule;
         final String peerJid;
         final String direction;
         final long startedAt;

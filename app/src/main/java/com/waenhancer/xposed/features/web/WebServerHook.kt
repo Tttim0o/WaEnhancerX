@@ -62,6 +62,8 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
     private val assets = ConcurrentHashMap<String, ByteArray>()
     private val waiting = AtomicInteger(0)
     private val streams = AtomicInteger(0)
+    /** Voice-note transcriptions in progress; each holds a worker until the provider answers. */
+    private val transcribing = AtomicInteger(0)
     private lateinit var changes: Changes
     /** Set while a request that came over HTTPS is answered. */
     private val secureCall = ThreadLocal<Boolean>()
@@ -532,7 +534,13 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
             "thumb" -> thumb(request, path.getOrNull(1)?.toLongOrNull())
             "avatar" -> avatar(request, path.getOrNull(1))
             "accounts" -> accountsRoute(request, path, post)
-            "recordings" -> if (post) WebResponse.error(405, "method") else recordings(request, path.getOrNull(1))
+            "recordings" -> if (path.getOrNull(2) == "transcribe") {
+                if (!post) WebResponse.error(405, "method") else transcribeRecording(path.getOrNull(1))
+            } else if (post || path.size > 2) {
+                if (post) WebResponse.error(405, "method") else WebResponse.error(404, "not_found")
+            } else recordings(request, path.getOrNull(1))
+            "transcribe" -> if (!post) WebResponse.error(405, "method") else
+                transcribeMedia(request, path.getOrNull(1)?.toLongOrNull())
             "logout" -> if (!post) WebResponse.error(405, "method") else {
                 caller.session?.let { auth.revokeSession(it.id) }
                 WebResponse.json("{\"ok\":true}").header("Set-Cookie", cookie("", 0))
@@ -1047,6 +1055,44 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
         return response
     }
 
+    /** Queues a saved call recording for transcription in the WAEX app; the list shows progress. */
+    private fun transcribeRecording(name: String?): WebResponse {
+        if (name == null || com.waenhancer.calls.RecordingOutputFiles.safeName(name) != name) {
+            return WebResponse.error(404, "not_found")
+        }
+        val answer = try {
+            HookProviderIpc.call(app, "transcribe_call_recording", null, android.os.Bundle().apply { putString("name", name) })
+        } catch (_: Throwable) { null } ?: return WebResponse.error(503, "recordings_unavailable")
+        val queued = answer.getBoolean("queued", false)
+        val error = answer.getString("error")
+        return WebResponse.json(WebJson.obj("queued" to queued, "error" to error), if (queued) 200 else 409)
+            .header("Cache-Control", "no-store")
+    }
+
+    // ─── Voice-note transcripts ─────────────────────────────────────────
+
+    /**
+     * Transcribes a voice note or audio file. Blocks this worker (up to about two minutes) while
+     * the WAEX provider answers; the server has a pool of workers, and only a few may wait here.
+     */
+    private fun transcribeMedia(request: WebRequest, id: Long?): WebResponse {
+        val source = dataFor(request) ?: return WebResponse.error(404, "not_found")
+        val media = id?.let(source::media) ?: return WebResponse.error(404, "not_found")
+        if (!media.mime.startsWith("audio/")) return WebResponse.error(415, "not_audio")
+        if (transcribing.incrementAndGet() > MAX_TRANSCRIBING) {
+            transcribing.decrementAndGet()
+            return WebResponse.error(503, "busy")
+        }
+        val result = try {
+            com.waenhancer.xposed.features.media.VoiceTranscripts.transcribe(app, media.file)
+        } finally {
+            transcribing.decrementAndGet()
+        }
+        val body = if (result.text != null) WebJson.obj("text" to result.text)
+            else WebJson.obj("error" to (result.error ?: "Unknown error"))
+        return WebResponse.json(body).header("Cache-Control", "no-store")
+    }
+
     private fun thumb(request: WebRequest, id: Long?): WebResponse {
         val source = dataFor(request) ?: return WebResponse.error(404, "not_found")
         val bytes = id?.let(source::thumbnail) ?: return WebResponse.error(404, "not_found")
@@ -1074,6 +1120,8 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
         private const val MAX_WAITING = 8
         /** Open live-update connections; more browsers than this fall back to asking in turns. */
         private const val MAX_STREAMS = 8
+        /** Workers that may wait for a voice-note transcript at once (of [MAX_WORKERS]). */
+        private const val MAX_TRANSCRIBING = 3
         private const val MAX_TEXT = 8000
         /** Uploads arrive here and are deleted after the answer; sent files move to [SENT_DIR]. */
         private const val UPLOAD_DIR = "waex_web_upload"
