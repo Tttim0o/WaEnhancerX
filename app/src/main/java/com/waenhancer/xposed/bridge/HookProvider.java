@@ -197,10 +197,32 @@ public class HookProvider extends ContentProvider {
                 if (extras == null) return writeResult(false);
                 String callId = extras.getString("call_id");
                 if (callId == null || callId.isEmpty()) return writeResult(false);
+                boolean successful = extras.getBoolean("successful", false);
                 CallRecordingStore.get(context).finish(
                         callId,
                         extras.getLong("ended_at", System.currentTimeMillis()),
-                        extras.getBoolean("successful", false));
+                        successful);
+                final Context appContext = context.getApplicationContext();
+                final String callerPackage = callerTarget(context, callerUid);
+                // Transcription and cleanup never hold up the IPC call.
+                com.waenhancer.calls.RecordingTranscriber.background(() -> {
+                    String target = callerPackage;
+                    String path = null;
+                    for (CallRecordingRecord record : CallRecordingStore.get(appContext).all()) {
+                        if (callId.equals(record.getCallId())) {
+                            path = record.getRecordingPath();
+                            String recordTarget = com.waenhancer.calls.RecordingTranscriber.targetOf(record);
+                            if (recordTarget != null) target = recordTarget;
+                            break;
+                        }
+                    }
+                    if (successful && path != null && new File(path).isFile()
+                            && com.waenhancer.core.transcription.TranscriptionRequestHandler.readBooleanSetting(
+                                    appContext, "call_recording_transcribe", false, target)) {
+                        com.waenhancer.calls.RecordingTranscriber.enqueue(appContext, path, target);
+                    }
+                    com.waenhancer.calls.RecordingCleanup.run(appContext, target);
+                });
                 return writeResult(true);
             }
 
@@ -228,7 +250,12 @@ public class HookProvider extends ContentProvider {
                 String target = callerTarget(context, callerUid);
                 org.json.JSONArray list = new org.json.JSONArray();
                 if (target != null) {
+                    com.waenhancer.calls.RecordingTranscriber.resumePending(context);
                     File directory = callRecordingsDirectory(context);
+                    java.util.Map<String, com.waenhancer.calls.CallTranscript> transcripts =
+                            CallRecordingStore.get(context).transcripts();
+                    // Keeps the reply well under the Binder transaction limit (strings travel as UTF-16).
+                    int transcriptBudget = 200_000;
                     for (CallRecordingRecord record : CallRecordingStore.get(context).all()) {
                         if (!target.equals(record.getTargetPackage()) || !"completed".equals(record.getStatus())) continue;
                         File file = new File(record.getRecordingPath());
@@ -242,6 +269,18 @@ public class HookProvider extends ContentProvider {
                             item.put("startedAt", record.getStartedAt());
                             item.put("endedAt", record.getEndedAt() == null ? org.json.JSONObject.NULL : record.getEndedAt());
                             item.put("size", file.length());
+                            com.waenhancer.calls.CallTranscript transcript = transcripts.get(record.getRecordingPath());
+                            item.put("transcriptStatus", transcript == null ? "none" : transcript.getStatus());
+                            String text = transcript == null ? null : transcript.getText();
+                            if (text != null && text.length() > transcriptBudget) {
+                                item.put("transcriptOmitted", true);
+                                text = null;
+                            }
+                            if (text != null) transcriptBudget -= text.length();
+                            item.put("transcript", text == null ? org.json.JSONObject.NULL : text);
+                            if (transcript != null && transcript.getError() != null) {
+                                item.put("transcriptError", transcript.getError());
+                            }
                             list.put(item);
                         } catch (org.json.JSONException ignored) { /* skip this one */ }
                         if (list.length() >= 1000) break;
@@ -249,6 +288,38 @@ public class HookProvider extends ContentProvider {
                 }
                 Bundle result = new Bundle();
                 result.putString("json", list.toString());
+                return result;
+            }
+
+            if ("transcribe_call_recording".equals(method)) {
+                String target = callerTarget(context, callerUid);
+                String safeName = RecordingOutputFiles.safeName(extras == null ? "" : extras.getString("name", ""));
+                Bundle result = new Bundle();
+                if (target == null || safeName == null) {
+                    result.putBoolean("queued", false);
+                    result.putString("error", "Recording not found");
+                    return result;
+                }
+                File file = new File(callRecordingsDirectory(context), safeName);
+                CallRecordingRecord owned = null;
+                for (CallRecordingRecord record : CallRecordingStore.get(context).all()) {
+                    if (target.equals(record.getTargetPackage()) && file.getAbsolutePath().equals(record.getRecordingPath())) {
+                        owned = record;
+                        break;
+                    }
+                }
+                if (owned == null || !file.isFile()) {
+                    result.putBoolean("queued", false);
+                    result.putString("error", "Recording not found");
+                } else if (!"completed".equals(owned.getStatus())) {
+                    result.putBoolean("queued", false);
+                    result.putString("error", "The recording is not finished yet");
+                } else if (com.waenhancer.calls.RecordingTranscriber.enqueue(context, owned.getRecordingPath(), target)) {
+                    result.putBoolean("queued", true);
+                } else {
+                    result.putBoolean("queued", false);
+                    result.putString("error", "Could not queue the transcription");
+                }
                 return result;
             }
 

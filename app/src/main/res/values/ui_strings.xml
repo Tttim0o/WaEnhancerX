@@ -1479,4 +1479,38 @@
     <string name="waex_ui_avoid_two_root" formatted="false">"Two root providers (e.g. Magisk + KernelSU) — unsupported and causes bootloops."</string>
     <string name="waex_ui_avoid_bad_keybox" formatted="false">"Tricky Store with an invalid or revoked keybox — Strong integrity fails. Use a valid keybox or leave it off."</string>
     <string name="waex_ui_avoid_multi_fingerprint" formatted="false">"More than one fingerprint spoofer — fingerprints collide and Device integrity fails."</string>
+    <string name="waex_ui_call_transcribe" formatted="false">"Transcribe recordings automatically"</string>
+    <string name="waex_ui_call_transcribe_desc" formatted="false">"After each call the recording is sent to the speech-to-text service set up under Voice note transcription. Long calls take a while."</string>
+    <string name="waex_ui_call_keep_title" formatted="false">"KEEPING RECORDINGS"</string>
+    <string name="waex_ui_call_keep_days" formatted="false">"Delete recordings older than"</string>
+    <string name="waex_ui_call_keep_never" formatted="false">"Never"</string>
+    <string name="waex_ui_call_keep_7_days" formatted="false">"7 days"</string>
+    <string name="waex_ui_call_keep_30_days" formatted="false">"30 days"</string>
+    <string name="waex_ui_call_keep_90_days" formatted="false">"90 days"</string>
+    <string name="waex_ui_call_keep_1_year" formatted="false">"1 year"</string>
+    <string name="waex_ui_call_keep_max" formatted="false">"Use at most"</string>
+    <string name="waex_ui_call_keep_no_limit" formatted="false">"No limit"</string>
+    <string name="waex_ui_call_keep_note" formatted="false">"Checked after every call. Only WAEX\'s own recording folder is cleaned."</string>
+    <string name="waex_ui_call_keep_clean_now" formatted="false">"Clean up now"</string>
+    <string name="waex_ui_call_keep_cleaning" formatted="false">"Cleaning up…"</string>
+    <string name="waex_ui_call_keep_clean_nothing" formatted="false">"Nothing to clean up."</string>
+    <string name="waex_ui_call_keep_clean_failed" formatted="false">"Could not clean up the recordings."</string>
+    <string name="waex_ui_call_rules_title" formatted="false">"PER-CONTACT RULES"</string>
+    <string name="waex_ui_call_rules_desc" formatted="false">"Always record: recorded by itself even when automatic recording is off or the direction does not match. Never record: no automatic recording; the button still works."</string>
+    <string name="waex_ui_call_rule_always" formatted="false">"Always record"</string>
+    <string name="waex_ui_call_rule_never" formatted="false">"Never record"</string>
+    <string name="waex_ui_call_rule_empty" formatted="false">"Nobody yet"</string>
+    <string name="waex_ui_call_rule_private_number" formatted="false">"Private number"</string>
+    <string name="waex_ui_call_rule_remove" formatted="false">"Remove"</string>
+    <string name="waex_ui_call_rule_number" formatted="false">"Phone number with country code"</string>
+    <string name="waex_ui_call_rule_add_always" formatted="false">"Always"</string>
+    <string name="waex_ui_call_rule_add_never" formatted="false">"Never"</string>
+    <string name="waex_ui_recordings_search_hint" formatted="false">"Search names and transcripts"</string>
+    <string name="waex_ui_transcript" formatted="false">"Transcript"</string>
+    <string name="waex_ui_transcribing" formatted="false">"Transcribing…"</string>
+    <string name="waex_ui_transcript_no_speech" formatted="false">"No speech found"</string>
+    <plurals name="waex_recordings_cleaned">
+        <item quantity="one">"Deleted %1$d recording"</item>
+        <item quantity="other">"Deleted %1$d recordings"</item>
+    </plurals>
 </resources>

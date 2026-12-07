@@ -153,7 +153,11 @@
       channels: 'Channels', channel: 'Channel', noChannels: 'You do not follow any channels.', channelReadOnly: 'Only the channel\'s admins can post here.', searchChannels: 'Search channels',
       recordings: 'Call recordings', searchRecordings: 'Search recordings', recAll: 'All', recIn: 'Incoming', recOut: 'Outgoing',
       recHint: 'Recorded by WAEX on the phone. Playing them here changes nothing there.', noRecordings: 'No call recordings yet. Switch on call recording in WAEX > Calls.',
-      recUnavailable: 'Recordings could not be loaded. Is the WAEX app installed on the phone?', speed: 'Speed', unknownContact: 'Unknown contact'
+      recUnavailable: 'Recordings could not be loaded. Is the WAEX app installed on the phone?', speed: 'Speed', unknownContact: 'Unknown contact',
+      transcribe: 'Transcribe', transcribing: 'Transcribing…', noSpeech: 'No speech found', transcriptFailed: 'Transcription failed',
+      transcriptCopy: 'Copy', transcriptLabel: 'Transcript', playFrom: 'Play from {s}',
+      vtBusy: 'The phone is already transcribing several messages. Try again in a moment.',
+      not_audio: 'Only audio can be transcribed.', recordings_unavailable: 'Recordings could not be reached. Is the WAEX app installed on the phone?'
     },
     sk: {
       intro: 'Čítaj a píš svoje WhatsApp správy z tohto počítača. Telefón ukáže kód, ktorým tento prehliadač pustíš dnu.',
@@ -292,7 +296,11 @@
       channels: 'Kanály', channel: 'Kanál', noChannels: 'Nesleduješ žiadne kanály.', channelReadOnly: 'Písať sem môžu len správcovia kanála.', searchChannels: 'Hľadať v kanáloch',
       recordings: 'Nahrávky hovorov', searchRecordings: 'Hľadať v nahrávkach', recAll: 'Všetky', recIn: 'Prichádzajúce', recOut: 'Odchádzajúce',
       recHint: 'Nahrané cez WAEX na telefóne. Prehrávanie tu nič na telefóne nemení.', noRecordings: 'Zatiaľ žiadne nahrávky. Zapni nahrávanie hovorov vo WAEX > Hovory.',
-      recUnavailable: 'Nahrávky sa nepodarilo načítať. Je aplikácia WAEX v telefóne nainštalovaná?', speed: 'Rýchlosť', unknownContact: 'Neznámy kontakt'
+      recUnavailable: 'Nahrávky sa nepodarilo načítať. Je aplikácia WAEX v telefóne nainštalovaná?', speed: 'Rýchlosť', unknownContact: 'Neznámy kontakt',
+      transcribe: 'Prepísať', transcribing: 'Prepisujem…', noSpeech: 'Nenašla sa žiadna reč', transcriptFailed: 'Prepis zlyhal',
+      transcriptCopy: 'Kopírovať', transcriptLabel: 'Prepis', playFrom: 'Prehrať od {s}',
+      vtBusy: 'Telefón už prepisuje viac správ. Skús to o chvíľu.',
+      not_audio: 'Prepísať sa dá len zvuk.', recordings_unavailable: 'Nahrávky nie sú dostupné. Je aplikácia WAEX v telefóne nainštalovaná?'
     }
   };
 
@@ -930,7 +938,61 @@
   const isVideo = (m) => ((m.media && m.media.mime) || '').startsWith('video/');
   const clock = (sec) => { sec = Math.max(0, Math.round(sec || 0)); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
 
-  /** Voice messages and audio files: play button, a line to drag, time and speed. One plays at a time. */
+  // ─── Voice-note transcripts (kept in this browser, newest 300) ─────────
+  const VT_KEY = 'waex_transcripts', VT_MAX = 300;
+  const vt = { known: new Map(), pending: new Map(), errors: new Map() };
+  try {
+    for (const pair of JSON.parse(localStorage.getItem(VT_KEY) || '[]')) {
+      if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') vt.known.set(pair[0], pair[1]);
+    }
+  } catch (_) { /* private mode */ }
+  const vtSave = () => {
+    while (vt.known.size > VT_MAX) vt.known.delete(vt.known.keys().next().value);
+    try { localStorage.setItem(VT_KEY, JSON.stringify(Array.from(vt.known))); } catch (_) { /* full or private */ }
+  };
+  const vtKey = (m) => (state.account || state.activeAccount || '') + '|' + m.id;
+  /** Asks the phone once per message; every drawn copy of the message waits for the same answer. */
+  function vtRequest(m) {
+    const key = vtKey(m);
+    if (vt.pending.has(key)) return vt.pending.get(key);
+    vt.errors.delete(key);
+    const job = api('/api/transcribe/' + m.id + accParam('?'), {}, 150000).then((r) => {
+      if (typeof r.text === 'string') {
+        if (r.text.trim()) { vt.known.delete(key); vt.known.set(key, r.text); vtSave(); }
+        else vt.errors.set(key, t('noSpeech'));
+      } else vt.errors.set(key, r.error || t('transcriptFailed'));
+    }, (e) => {
+      vt.errors.set(key, e.status === 503 && e.code === 'busy' ? t('vtBusy') : errorText(e));
+    }).finally(() => vt.pending.delete(key));
+    vt.pending.set(key, job);
+    return job;
+  }
+  /** "Transcribe" under a voice note, then the text (or why there is none). */
+  function vtNode(m) {
+    const box = el('div', 'vtx');
+    const key = vtKey(m);
+    const draw = () => {
+      box.textContent = '';
+      const text = vt.known.get(key);
+      if (text != null) { box.append(el('div', 'vtx-text', text)); return; }
+      if (vt.pending.has(key)) { box.append(el('span', 'vtx-note', t('transcribing'))); return; }
+      const error = vt.errors.get(key);
+      if (error) box.append(el('span', 'vtx-note err', error));
+      const go = el('button', 'vtx-go', error ? t('retry') : t('transcribe'));
+      go.type = 'button';
+      go.addEventListener('click', (e) => {
+        e.stopPropagation();
+        vtRequest(m).then(draw);
+        draw();
+      });
+      box.append(go);
+    };
+    draw();
+    if (vt.pending.has(key)) vt.pending.get(key).then(draw);
+    return box;
+  }
+
+
   let playing = null;
   function voiceNode(m, url) {
     const media = m.media;
@@ -988,7 +1050,10 @@
       mic.append(icon('mic'));
       box.append(m.fromMe ? mic : '', play, track, speed, m.fromMe ? '' : mic);
     } else box.append(play, track, speed);
-    return box;
+    if (m.localUrl || m.id == null || !(Number(m.id) > 0)) return box;
+    const wrap = el('div', 'voicewrap');
+    wrap.append(box, vtNode(m));
+    return wrap;
   }
 
   function mediaNode(m) {
@@ -1862,10 +1927,13 @@
   }
 
   // ─── Call recordings (made by WAEX on the phone) ──────────────────────
-  const rec = { list: null, failed: false, query: '', dir: 'all', open: '', audio: null };
+  const rec = { list: null, failed: false, query: '', dir: 'all', open: '', audio: null, poll: 0 };
   const RATES = [1, 1.25, 1.5, 2];
-  async function loadRecordings() {
+  const recPending = (r) => r.transcriptStatus === 'queued' || r.transcriptStatus === 'working';
+  const recSignature = (list) => JSON.stringify((list || []).map((r) => [r.name, r.size, r.endedAt, r.transcriptStatus, r.transcript, r.transcriptError]));
+  async function loadRecordings(quiet) {
     if (!rec.list) renderRecordings();
+    const before = recSignature(rec.list);
     try {
       const r = await api('/api/recordings');
       rec.list = r.recordings || [];
@@ -1873,7 +1941,87 @@
     } catch (_) {
       rec.failed = !rec.list;
     }
+    // Polling redraws only when something changed, so reading or scrolling a transcript is not disturbed.
+    if (state.view === 'calls' && (!quiet || recSignature(rec.list) !== before)) renderRecordings();
+    recSchedulePoll();
+  }
+  /** While a transcript is being made and the calls view is open, the list is asked again every 4 s. */
+  function recSchedulePoll() {
+    clearTimeout(rec.poll);
+    rec.poll = 0;
+    if (state.view !== 'calls' || !rec.list || !rec.list.some(recPending)) return;
+    rec.poll = setTimeout(() => { rec.poll = 0; if (state.view === 'calls') loadRecordings(true); }, 4000);
+  }
+  function stopRecPoll() { clearTimeout(rec.poll); rec.poll = 0; }
+  async function transcribeRecording(r) {
+    try {
+      await api('/api/recordings/' + enc(r.name) + '/transcribe', {});
+      r.transcriptStatus = 'queued';
+      r.transcript = null;
+    } catch (e) {
+      if (e.status === 503) toast(t('recordings_unavailable'));
+      else if (e.status === 409 && e.data && typeof e.data.error === 'string' && e.data.error) toast(e.data.error);
+      else toast(errorText(e));
+    }
     if (state.view === 'calls') renderRecordings();
+    recSchedulePoll();
+  }
+  /** A short piece of the transcript around the first match, for rows found by their transcript. */
+  function recSnippet(text, q) {
+    const at = text.toLowerCase().indexOf(q);
+    if (at < 0) return '';
+    const from = Math.max(0, at - 40), to = Math.min(text.length, at + q.length + 60);
+    return (from ? '…' : '') + text.slice(from, to).replace(/\s+/g, ' ').trim() + (to < text.length ? '…' : '');
+  }
+  /** Seconds from "[m:ss]" or "[h:mm:ss]". */
+  const stampSeconds = (stamp) => stamp.slice(1, -1).split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+  /** The transcript block under the player of the open recording. */
+  function recTranscript(r, audio) {
+    const box = el('div', 'rectx');
+    const status = r.transcriptStatus;
+    const retry = (label) => {
+      const b = el('button', 'rectx-go', label);
+      b.type = 'button';
+      b.addEventListener('click', (e) => { e.stopPropagation(); b.disabled = true; transcribeRecording(r); });
+      return b;
+    };
+    if (status === 'done' && typeof r.transcript === 'string') {
+      const head = el('div', 'rectx-head');
+      head.append(el('span', 'rectx-label', t('transcriptLabel')));
+      const copy = el('button', 'rectx-go', t('transcriptCopy'));
+      copy.type = 'button';
+      copy.addEventListener('click', (e) => { e.stopPropagation(); copyText(r.transcript); });
+      head.append(copy);
+      const text = el('div', 'rectx-text');
+      text.tabIndex = 0;
+      const stamp = /\[(?:\d+:)?\d{1,2}:\d{2}\]/g;
+      let last = 0, m;
+      while ((m = stamp.exec(r.transcript))) {
+        if (m.index > last) text.append(r.transcript.slice(last, m.index));
+        const seconds = stampSeconds(m[0]);
+        const b = el('button', 'stamp', m[0]);
+        b.type = 'button';
+        b.title = t('playFrom', { s: m[0].slice(1, -1) });
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          audio.currentTime = seconds;
+          if (audio.paused) audio.play().catch(() => { /* the user can press play */ });
+        });
+        text.append(b);
+        last = stamp.lastIndex;
+      }
+      if (last < r.transcript.length) text.append(r.transcript.slice(last));
+      box.append(head, text);
+    } else if (recPending(r)) {
+      box.append(el('span', 'rectx-note', t('transcribing')));
+    } else if (status === 'empty') {
+      box.append(el('span', 'rectx-note', t('noSpeech')), retry(t('retry')));
+    } else if (status === 'failed') {
+      box.append(el('span', 'rectx-note err', r.transcriptError || r.transcript || t('transcriptFailed')), retry(t('retry')));
+    } else if (status) {
+      box.append(retry(t('transcribe')));
+    } else return null; // An older WAEX app on the phone cannot transcribe recordings.
+    return box;
   }
   function stopRecording() {
     if (rec.audio) { rec.audio.pause(); rec.audio = null; }
@@ -1887,12 +2035,14 @@
   function renderRecordings() {
     const box = $('callList');
     // Keep a playing recording playing while the list is drawn again.
-    const playing = rec.audio && !rec.audio.paused ? rec.audio : null;
+    const playing = rec.audio;
     box.textContent = '';
     if (rec.failed) { box.append(el('div', 'section muted', t('recUnavailable'))); return; }
     if (!rec.list) { box.append(el('div', 'section muted', '…')); return; }
+    const byName = (r) => (r.contact || '').toLowerCase().includes(rec.query) || (r.jid || '').includes(rec.query);
+    const byText = (r) => r.transcriptStatus === 'done' && typeof r.transcript === 'string' && r.transcript.toLowerCase().includes(rec.query);
     const shown = rec.list.filter((r) => (rec.dir === 'all' || r.direction === rec.dir)
-      && (!rec.query || (r.contact || '').toLowerCase().includes(rec.query) || (r.jid || '').includes(rec.query)));
+      && (!rec.query || byName(r) || byText(r)));
     if (!shown.length) { box.append(el('div', 'section muted', rec.list.length ? t('noMatches') : t('noRecordings'))); return; }
     let day = '';
     for (const r of shown) {
@@ -1915,15 +2065,21 @@
       last.append(document.createTextNode([dir ? t(dir === 'in' ? 'recIn' : 'recOut') : '', length, size(r.size)].filter(Boolean).join(' · ')));
       bottom.append(last);
       main.append(top, bottom);
-      if (rec.open === r.name) main.append(recordingPlayer(r, playing));
+      if (rec.query && !byName(r)) main.append(el('div', 'recsnip', recSnippet(r.transcript, rec.query)));
+      if (rec.open === r.name) {
+        const player = recordingPlayer(r, playing);
+        main.append(player);
+        const transcript = recTranscript(r, rec.audio);
+        if (transcript) main.append(transcript);
+      }
       row.append(pic, main);
       const toggle = (e) => {
-        if (e.target.closest('.recplayer')) return;
+        if (e.target.closest('.recplayer, .rectx')) return;
         if (rec.open === r.name) { stopRecording(); } else { stopRecording(); rec.open = r.name; }
         renderRecordings();
       };
       row.addEventListener('click', toggle);
-      row.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.target.closest('.recplayer')) toggle(e); });
+      row.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.target.closest('.recplayer, .rectx')) toggle(e); });
       box.append(row);
     }
   }
@@ -1940,7 +2096,9 @@
   function recordingPlayer(r, playing) {
     const box = el('div', 'recplayer');
     const src = '/api/recordings/' + enc(r.name);
-    const audio = playing && playing.dataset.name === r.name ? playing : new Audio(src);
+    // The same recording keeps its audio (playing or paused) when the list is drawn again.
+    const reused = !!playing && playing.dataset.name === r.name;
+    const audio = reused ? playing : new Audio(src);
     audio.dataset.name = r.name;
     audio.preload = 'metadata';
     audio.playbackRate = RATES.includes(prefs.recRate) ? prefs.recRate : 1;
@@ -1981,7 +2139,7 @@
     for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'ended']) audio.addEventListener(ev, draw);
     box.append(play, seek, time, speed, save);
     draw();
-    if (!playing) audio.play().catch(() => { /* the user can press play */ });
+    if (!reused) audio.play().catch(() => { /* the user can press play */ });
     return box;
   }
 
@@ -2087,7 +2245,7 @@
     if (was !== view && (view === 'chats' || view === 'channels')) { $('search').value = ''; state.query = ''; state.hits = []; renderChats(); }
     if (view === 'status') { renderStatuses(); loadStatuses(); }
     if (view === 'calls') loadRecordings();
-    if (was === 'calls' && view !== 'calls') stopRecording();
+    if (was === 'calls' && view !== 'calls') { stopRecording(); stopRecPoll(); }
   }
 
   // The viewer: one person at a time, their statuses in order, each with its own progress bar.

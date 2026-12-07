@@ -492,6 +492,14 @@ input[type="checkbox"]:focus-visible { box-shadow: none; outline: 2px solid var(
 .voice .speed { flex: none; min-width: 38px; height: 24px; border-radius: var(--r-pill); font-size: 12px; font-weight: 600; background: color-mix(in srgb, currentColor 12%, transparent); }
 .voice .mic { width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
 .voice .mic .ic { width: 20px; height: 20px; }
+/* Voice-note transcripts inside the bubble, under the player */
+.voicewrap { display: grid; gap: var(--s2); max-width: 290px; }
+.vtx { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.vtx-go { font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: var(--r-pill); border: 0; cursor: pointer; background: color-mix(in srgb, currentColor 10%, transparent); color: inherit; }
+.vtx-go:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+.vtx-note { font-size: 12.5px; color: color-mix(in srgb, currentColor 62%, transparent); }
+.vtx-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: calc(var(--font) * .95); line-height: var(--lh);
+  padding-top: var(--s2); border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); max-height: 320px; overflow: auto; }
 
 /* Reaction chip */
 .msg .react {
@@ -757,6 +765,19 @@ input[type="checkbox"]:focus-visible { box-shadow: none; outline: 2px solid var(
 .recseek { flex: 1; min-width: 60px; accent-color: var(--accent); }
 .rectime { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .recspeed { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); border: 0; cursor: pointer; }
+/* Call-recording transcripts: under the player of the open recording, and snippets in search results */
+.recsnip { font-size: 13px; color: var(--muted); line-height: 1.4; margin-top: var(--s1); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.rectx { margin-top: var(--s4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s4); cursor: default; }
+.rectx-head { flex-basis: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
+.rectx-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.rectx-text { flex-basis: 100%; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  font-size: 14px; line-height: 1.5; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r-m); padding: var(--s4) var(--s5); }
+.rectx-text .stamp { font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--accent-text); background: none; border: 0; padding: 0 2px; cursor: pointer; border-radius: var(--r-s); }
+.rectx-text .stamp:hover { background: var(--accent-soft); }
+.rectx-note { font-size: 13px; color: var(--muted); }
+.rectx-note.err, .vtx-note.err { color: var(--danger); }
+.rectx-go { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); border: 0; cursor: pointer; }
+.rectx-go:disabled { opacity: .6; cursor: default; }
 .ring { position: relative; width: calc(var(--avatar) + 8px); height: calc(var(--avatar) + 8px); flex: none; display: grid; place-items: center; border-radius: 50%; --gap: 4deg; --ring-c: var(--accent); }
 .ring::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
   background: repeating-conic-gradient(from -90deg, var(--ring-c) 0 calc(360deg / var(--n) - var(--gap)), transparent calc(360deg / var(--n) - var(--gap)) calc(360deg / var(--n)));

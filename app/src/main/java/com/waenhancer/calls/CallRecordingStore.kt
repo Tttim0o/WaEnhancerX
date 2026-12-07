@@ -2,6 +2,7 @@ package com.waenhancer.calls
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
@@ -17,6 +18,14 @@ data class CallRecordingRecord(
     val endedAt: Long?,
     val recordingPath: String,
     val status: String
+)
+
+/** Speech-to-text state of one recording; status is queued, working, done, empty or failed. */
+data class CallTranscript(
+    val status: String,
+    val text: String?,
+    val error: String?,
+    val updatedAt: Long
 )
 
 /** Durable one-row-per-call index; audio files are never the source of call identity. */
@@ -38,9 +47,24 @@ class CallRecordingStore private constructor(context: Context) : SQLiteOpenHelpe
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX call_recordings_started_at ON call_recordings(started_at DESC)")
+        createTranscripts(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createTranscripts(db)
+    }
+
+    private fun createTranscripts(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS call_transcripts (
+                recording_path TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                text TEXT,
+                error TEXT,
+                updated_at INTEGER NOT NULL
+            )""".trimIndent()
+        )
+    }
 
     fun begin(record: CallRecordingRecord) {
         writableDatabase.insertWithOnConflict(
@@ -57,8 +81,51 @@ class CallRecordingStore private constructor(context: Context) : SQLiteOpenHelpe
     }
 
     fun deleteByPath(path: String) {
-        writableDatabase.delete("call_recordings", "recording_path = ?", arrayOf(path))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("call_recordings", "recording_path = ?", arrayOf(path))
+            db.delete("call_transcripts", "recording_path = ?", arrayOf(path))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
+
+    fun transcript(path: String): CallTranscript? =
+        readableDatabase.query(
+            "call_transcripts", null, "recording_path = ?", arrayOf(path), null, null, null
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.transcript() else null }
+
+    fun transcripts(): Map<String, CallTranscript> {
+        val result = LinkedHashMap<String, CallTranscript>()
+        readableDatabase.query("call_transcripts", null, null, null, null, null, null).use { cursor ->
+            while (cursor.moveToNext()) {
+                result[cursor.getString(cursor.getColumnIndexOrThrow("recording_path"))] = cursor.transcript()
+            }
+        }
+        return result
+    }
+
+    fun setTranscript(path: String, status: String, text: String?, error: String?) {
+        val values = ContentValues().apply {
+            put("recording_path", path)
+            put("status", status)
+            if (text == null) putNull("text") else put("text", text)
+            if (error == null) putNull("error") else put("error", error)
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict(
+            "call_transcripts", null, values, SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    private fun Cursor.transcript() = CallTranscript(
+        status = getString(getColumnIndexOrThrow("status")),
+        text = getColumnIndexOrThrow("text").let { if (isNull(it)) null else getString(it) },
+        error = getColumnIndexOrThrow("error").let { if (isNull(it)) null else getString(it) },
+        updatedAt = getLong(getColumnIndexOrThrow("updated_at"))
+    )
 
     fun all(): List<CallRecordingRecord> {
         val result = mutableListOf<CallRecordingRecord>()
@@ -119,7 +186,7 @@ class CallRecordingStore private constructor(context: Context) : SQLiteOpenHelpe
 
     companion object {
         private const val DATABASE_NAME = "call_recordings.db"
-        private const val VERSION = 1
+        private const val VERSION = 2
         @Volatile private var instance: CallRecordingStore? = null
 
         @JvmStatic fun get(context: Context): CallRecordingStore = instance ?: synchronized(this) {

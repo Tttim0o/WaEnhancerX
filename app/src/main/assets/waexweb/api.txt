@@ -65,6 +65,13 @@ GET /api/media/<message id>     the file itself (supports Range)
 GET /api/thumb/<message id>     small JPEG preview
 GET /api/avatar/<jid>           profile picture, 404 when there is none
 
+POST /api/transcribe/<message id>   body: {}   (add ?account=<id> for an account not in use)
+    Turns a voice note or audio file into text with the transcription set up in the WAEX app.
+    Waits for the answer, which can take up to about two minutes.
+    {"text":"…"}   an empty text means no speech was found
+    {"error":"…"}  the provider or WAEX could not transcribe it (the message is readable text)
+    415 not_audio: the message is not audio. 503 busy: too many transcriptions at once.
+
 Writing
 -------
 POST /api/chats/<jid>/send      body: {"text":"Hello"}  or  {"text":"Hello","replyTo":<message id>}
@@ -101,10 +108,17 @@ GET /api/status-thumb/<id>      small JPEG preview
 Call recordings
 ---------------
 GET /api/recordings
-    {"recordings":[{"name","contact","jid","direction","startedAt","endedAt","size"}]}   newest first
+    {"recordings":[{"name","contact","jid","direction","startedAt","endedAt","size",
+                    "transcriptStatus","transcript"}]}   newest first
+    transcriptStatus: none, queued, working, done, empty (no speech found) or failed;
+    transcript is the text when done (it may carry [m:ss] time stamps); otherwise it may be null.
     Recordings WAEX made of this WhatsApp's calls. 503 recordings_unavailable when the WAEX app
     cannot be reached.
 GET /api/recordings/<name>      the audio file (supports Range); add ?download=1 to save it
+POST /api/recordings/<name>/transcribe   body: {}
+    Asks the WAEX app to transcribe the recording in the background.
+    {"queued":true,"error":null}; when it cannot be queued, status 409 with {"queued":false,"error":"…"}.
+    Follow the progress in GET /api/recordings (transcriptStatus).
 
 POST /api/chats/<jid>/open      body: {"text":"Hello"}
     Opens the chat on the phone with the text filled in, for sending by hand.
