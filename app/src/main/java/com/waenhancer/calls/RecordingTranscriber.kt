@@ -41,6 +41,12 @@ object RecordingTranscriber {
     /** A run of failures this long stops the job even after earlier chunks worked. */
     private const val GIVE_UP_IN_A_ROW = 5
 
+    /**
+     * Kept in the error column of a "working" row that was resumed after the process died. If
+     * the process dies on it again (e.g. this recording crashes the decoder) it is not retried.
+     */
+    private const val RESUMED_MARK = "resumed"
+
     private class Abort(message: String) : RuntimeException(message)
 
     /** Runs [task] on a background thread meant for quick bookkeeping (never on the binder thread). */
@@ -64,12 +70,15 @@ object RecordingTranscriber {
      * when the queue could not be written; a recording already queued here is left alone.
      */
     @JvmStatic
-    fun enqueue(context: Context, recordingPath: String, target: String?): Boolean {
+    fun enqueue(context: Context, recordingPath: String, target: String?): Boolean =
+        enqueue(context, recordingPath, target, false)
+
+    private fun enqueue(context: Context, recordingPath: String, target: String?, resumedRun: Boolean): Boolean {
         val app = context.applicationContext
         if (!active.add(recordingPath)) return true
         return try {
             CallRecordingStore.get(app).setTranscript(recordingPath, STATUS_QUEUED, null, null)
-            worker.execute { run(app, recordingPath, target) }
+            worker.execute { run(app, recordingPath, target, resumedRun) }
             true
         } catch (t: Throwable) {
             active.remove(recordingPath)
@@ -91,13 +100,20 @@ object RecordingTranscriber {
             if (pending.isEmpty()) return@Runnable
             val records = store.all().associateBy { it.recordingPath }
             var resumedCount = 0
-            for (path in pending.keys) {
-                val record = records[path]
-                if (record == null || !File(path).isFile) {
-                    store.setTranscript(path, STATUS_FAILED, null, "The recording is no longer available")
+            for ((path, transcript) in pending) {
+                if (!File(path).isFile) {
+                    // The recording is gone; drop its row instead of keeping a failure for it.
+                    store.deleteTranscript(path)
                     continue
                 }
-                if (enqueue(app, path, targetOf(record))) resumedCount++
+                val interrupted = transcript.status == STATUS_WORKING
+                if (interrupted && transcript.error == RESUMED_MARK) {
+                    store.updateTranscript(path, STATUS_FAILED, null, "Transcription was interrupted twice")
+                    continue
+                }
+                // Recordings found in older folders have no metadata row; they use the default target.
+                val target = records[path]?.let { targetOf(it) }
+                if (enqueue(app, path, target, interrupted)) resumedCount++
             }
             TranscriptionLog.add(app, "calls", "Resumed $resumedCount pending call transcripts")
         })
@@ -108,16 +124,17 @@ object RecordingTranscriber {
     fun targetOf(record: CallRecordingRecord): String? =
         record.targetPackage.takeIf { it == "com.whatsapp" || it == "com.whatsapp.w4b" }
 
-    private fun run(app: Context, path: String, target: String?) {
+    private fun run(app: Context, path: String, target: String?, resumedRun: Boolean) {
         val store = CallRecordingStore.get(app)
         val file = File(path)
         val started = System.currentTimeMillis()
         try {
             if (!file.isFile) {
-                store.setTranscript(path, STATUS_FAILED, null, "The recording file is missing")
+                store.deleteTranscript(path)
                 return
             }
-            store.setTranscript(path, STATUS_WORKING, null, null)
+            // No row: the recording was deleted after it was queued.
+            if (!store.updateTranscript(path, STATUS_WORKING, null, if (resumedRun) RESUMED_MARK else null)) return
             val job = Job(app, target, file)
             job.execute()
             if (!file.exists()) {
@@ -126,12 +143,12 @@ object RecordingTranscriber {
                 return
             }
             val result = job.result()
-            store.setTranscript(path, result.status, result.text, result.error)
+            if (!store.updateTranscript(path, result.status, result.text, result.error)) return
             TranscriptionLog.add(app, "calls", "Call transcript ${result.status}: ${job.chunks} chunks " +
                     "(${job.silent} silent, ${job.failed} failed), ${job.audioSeconds} s of audio, " +
                     "${result.text?.length ?: 0} characters, ${System.currentTimeMillis() - started} ms")
         } catch (t: Throwable) {
-            runCatching { store.setTranscript(path, STATUS_FAILED, null, "Transcription failed") }
+            runCatching { store.updateTranscript(path, STATUS_FAILED, null, "Transcription failed") }
             TranscriptionLog.add(app, "calls", "Call transcript failed: ${t.javaClass.name}")
         } finally {
             active.remove(path)
@@ -196,20 +213,13 @@ object RecordingTranscriber {
 
         /** Encodes [from, to) and transcribes it, halving pieces that are too big to upload. */
         private fun transcribe(samples: ShortArray, from: Int, to: Int): String {
-            var audio: ByteArray? = null
-            var name = "call-part.m4a"
-            if (aacWorks) {
-                audio = RecordingChunks.encodeAac(app.cacheDir, samples, from, to)
-                if (audio == null) aacWorks = false
-            }
-            if (audio == null) {
-                audio = RecordingChunks.wav(samples, from, to)
-                name = "call-part.wav"
-            }
+            val aac = if (aacWorks) RecordingChunks.encodeAac(app.cacheDir, samples, from, to) else null
+            if (aac == null) aacWorks = false
+            val audio: ByteArray = aac ?: RecordingChunks.wav(samples, from, to)
+            val name = if (aac != null) "call-part.m4a" else "call-part.wav"
             if (!local && audio.size > TranscriptionClient.MAX_AUDIO_BYTES && to - from > 2 * RecordingChunks.SAMPLE_RATE) {
                 val span = to - from
                 val mid = RecordingChunks.quietestCut(samples, from + span / 3, from + 2 * span / 3)
-                audio = null
                 val first = transcribe(samples, from, mid)
                 val second = transcribe(samples, mid, to)
                 return listOf(first, second).filter { it.isNotBlank() }.joinToString(" ")

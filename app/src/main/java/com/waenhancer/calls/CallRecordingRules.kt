@@ -26,7 +26,9 @@ object CallRecordingRules {
         val value = jid?.trim()?.lowercase() ?: return null
         if (value.isEmpty()) return null
         val at = value.indexOf('@')
-        val user = stripSuffixes(if (at >= 0) value.substring(0, at) else value)
+        // Suffixes only exist on jids; a bare value must be all digits ("421.900.123" is a typed
+        // number for normalizeNumber, not "421" with a device suffix).
+        val user = if (at >= 0) stripSuffixes(value.substring(0, at)) else value
         if (!DIGITS.matches(user)) return null
         if (at < 0) return user
         return when (value.substring(at + 1)) {

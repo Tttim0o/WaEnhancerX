@@ -67,10 +67,10 @@ class CallRecordingRulesTest {
 
     @Test
     fun decideMatchesCandidates() {
-        val always = "421900123456,555@lid"
+        val always = "421900123456,123456789012345@lid"
         val never = "421911111111"
         assertEquals(Rule.ALWAYS, CallRecordingRules.decide(always, never, listOf("421900123456")))
-        assertEquals(Rule.ALWAYS, CallRecordingRules.decide(always, never, listOf("555@lid", null)))
+        assertEquals(Rule.ALWAYS, CallRecordingRules.decide(always, never, listOf("123456789012345@lid", null)))
         assertEquals(Rule.NEVER, CallRecordingRules.decide(always, never, listOf("421911111111")))
         assertEquals(Rule.DEFAULT, CallRecordingRules.decide(always, never, listOf("421922222222")))
         assertEquals(Rule.DEFAULT, CallRecordingRules.decide(always, never, listOf(null)))
@@ -79,10 +79,24 @@ class CallRecordingRulesTest {
 
     @Test
     fun neverWinsOverAlways() {
-        assertEquals(Rule.NEVER, CallRecordingRules.decide("777@lid", "421900123456",
-            listOf("777@lid", "421900123456")))
+        assertEquals(Rule.NEVER, CallRecordingRules.decide("777000111222@lid", "421900123456",
+            listOf("777000111222@lid", "421900123456")))
         assertEquals(Rule.NEVER, CallRecordingRules.decide("421900123456", "421900123456",
             listOf("421900123456")))
+    }
+
+    @Test
+    fun shortIdsNeverMatch() {
+        // Fewer than five digits is not a phone number or LID, so it can never select a rule.
+        assertNull(CallRecordingRules.entryFor("555@lid"))
+        assertEquals(Rule.DEFAULT, CallRecordingRules.decide("555@lid", null, listOf("555@lid")))
+    }
+
+    @Test
+    fun bareValuesWithDotsAreTypedNumbers() {
+        assertNull(CallRecordingRules.entryFor("42190.0123456"))
+        assertEquals(Rule.ALWAYS, CallRecordingRules.decide("421.900.123.456", null,
+            listOf("421900123456@s.whatsapp.net")))
     }
 
     @Test

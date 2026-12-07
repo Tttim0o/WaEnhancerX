@@ -34,13 +34,15 @@ object RecordingCleanup {
         val directory = directory(app).absoluteFile
         val store = CallRecordingStore.get(app)
         val now = System.currentTimeMillis()
-        val records = store.all()
-        // Candidates: this target's finished recordings, oldest first.
-        val candidates = records.filter { record ->
-            val file = File(record.recordingPath).absoluteFile
+        // This target's recordings in the directory; the size limit counts only these, so the
+        // other WhatsApp's recordings in the same folder never cost this one its own.
+        val owned = store.all().filter { record ->
             (target == null || record.targetPackage == target) &&
-                record.status == "completed" &&
-                directory == file.parentFile &&
+                directory == File(record.recordingPath).absoluteFile.parentFile
+        }
+        // Candidates: finished ones, oldest first.
+        val candidates = owned.filter { record ->
+            record.status == "completed" &&
                 now - (record.endedAt ?: record.startedAt) >= GRACE_MS &&
                 !RecordingTranscriber.isBusy(record.recordingPath)
         }.sortedBy { it.endedAt ?: it.startedAt }.toMutableList()
@@ -52,33 +54,39 @@ object RecordingCleanup {
             while (iterator.hasNext()) {
                 val record = iterator.next()
                 if ((record.endedAt ?: record.startedAt) < cutoff) {
-                    delete(store, record)
                     iterator.remove()
-                    deleted++
+                    if (delete(store, record)) deleted++
                 }
             }
         }
         if (maxMb > 0) {
             val limit = maxMb * 1024L * 1024L
-            var total = directory.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+            var total = owned.sumOf { sizeOf(File(it.recordingPath)) }
             for (record in candidates) {
                 if (total <= limit) break
-                val file = File(record.recordingPath)
-                val freed = file.length() + sidecarOf(file).let { if (it.isFile) it.length() else 0L }
-                delete(store, record)
-                total -= freed
-                deleted++
+                val freed = sizeOf(File(record.recordingPath))
+                if (delete(store, record)) {
+                    total -= freed
+                    deleted++
+                }
             }
         }
         if (deleted > 0) TranscriptionLog.add(app, "calls", "Cleanup removed $deleted old call recordings")
         return deleted
     }
 
-    private fun delete(store: CallRecordingStore, record: CallRecordingRecord) {
+    /** Recording plus its metadata sidecar, 0 when the file is gone. */
+    private fun sizeOf(file: File): Long =
+        (if (file.isFile) file.length() else 0L) + sidecarOf(file).let { if (it.isFile) it.length() else 0L }
+
+    /** False when it was skipped because a transcription started on it meanwhile. */
+    private fun delete(store: CallRecordingStore, record: CallRecordingRecord): Boolean {
+        if (RecordingTranscriber.isBusy(record.recordingPath)) return false
         val file = File(record.recordingPath)
         file.delete()
         sidecarOf(file).takeIf { it.isFile }?.delete()
         store.deleteByPath(record.recordingPath)
+        return true
     }
 
     /** "WhatsApp_Call_x.m4a" -> "WhatsApp_Call_x.call.json" (also accepts "x.m4a.call.json"). */

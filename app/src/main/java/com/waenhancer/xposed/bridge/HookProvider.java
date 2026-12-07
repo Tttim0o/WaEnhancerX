@@ -254,8 +254,10 @@ public class HookProvider extends ContentProvider {
                     File directory = callRecordingsDirectory(context);
                     java.util.Map<String, com.waenhancer.calls.CallTranscript> transcripts =
                             CallRecordingStore.get(context).transcripts();
-                    // Keeps the reply well under the Binder transaction limit (strings travel as UTF-16).
-                    int transcriptBudget = 200_000;
+                    // Keeps the reply well under the 1 MB Binder transaction limit (strings travel as
+                    // UTF-16): transcripts get part of it, newest first; the whole list stops at the rest.
+                    int transcriptBudget = 150_000;
+                    int replyBudget = 350_000;
                     for (CallRecordingRecord record : CallRecordingStore.get(context).all()) {
                         if (!target.equals(record.getTargetPackage()) || !"completed".equals(record.getStatus())) continue;
                         File file = new File(record.getRecordingPath());
@@ -279,8 +281,12 @@ public class HookProvider extends ContentProvider {
                             if (text != null) transcriptBudget -= text.length();
                             item.put("transcript", text == null ? org.json.JSONObject.NULL : text);
                             if (transcript != null && transcript.getError() != null) {
-                                item.put("transcriptError", transcript.getError());
+                                String error = transcript.getError();
+                                item.put("transcriptError", error.length() > 500 ? error.substring(0, 500) : error);
                             }
+                            int cost = item.toString().length() + 1;
+                            if (cost > replyBudget) break;
+                            replyBudget -= cost;
                             list.put(item);
                         } catch (org.json.JSONException ignored) { /* skip this one */ }
                         if (list.length() >= 1000) break;

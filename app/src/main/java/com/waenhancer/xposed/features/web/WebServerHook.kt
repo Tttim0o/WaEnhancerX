@@ -534,7 +534,7 @@ class WebServerHook(context: Context, classLoader: ClassLoader, prefs: SharedPre
             "thumb" -> thumb(request, path.getOrNull(1)?.toLongOrNull())
             "avatar" -> avatar(request, path.getOrNull(1))
             "accounts" -> accountsRoute(request, path, post)
-            "recordings" -> if (path.getOrNull(2) == "transcribe") {
+            "recordings" -> if (path.size == 3 && path[2] == "transcribe") {
                 if (!post) WebResponse.error(405, "method") else transcribeRecording(path.getOrNull(1))
             } else if (post || path.size > 2) {
                 if (post) WebResponse.error(405, "method") else WebResponse.error(404, "not_found")

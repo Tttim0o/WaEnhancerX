@@ -112,6 +112,8 @@ GET /api/recordings
                     "transcriptStatus","transcript"}]}   newest first
     transcriptStatus: none, queued, working, done, empty (no speech found) or failed;
     transcript is the text when done (it may carry [m:ss] time stamps); otherwise it may be null.
+    transcriptError (only when set) says why it failed; transcriptOmitted is true when the text was
+    too long to include in this list (read it in the WAEX app).
     Recordings WAEX made of this WhatsApp's calls. 503 recordings_unavailable when the WAEX app
     cannot be reached.
 GET /api/recordings/<name>      the audio file (supports Range); add ?download=1 to save it

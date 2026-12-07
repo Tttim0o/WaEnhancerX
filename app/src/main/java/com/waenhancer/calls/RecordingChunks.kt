@@ -228,6 +228,11 @@ object RecordingChunks {
         private var nextSourcePosition = 0.0
         private var sourceConsumed = 0L
         private var previous = 0f
+        /** Box filter over about one output period, so content above 8 kHz aliases less. */
+        private val taps = if (this.sourceRate >= 2 * SAMPLE_RATE) this.sourceRate / SAMPLE_RATE else 1
+        private val history = FloatArray(taps)
+        private var historyIndex = 0
+        private var historySum = 0.0
 
         fun continueFrom(earlier: Resampler): Resampler {
             previous = earlier.previous
@@ -241,7 +246,13 @@ object RecordingChunks {
             while (pcm.remaining() >= frameBytes) {
                 var sum = 0f
                 for (c in 0 until channels) sum += if (float) pcm.float else pcm.short / 32768f
-                val current = sum / channels
+                val mono = sum / channels
+                val current = if (taps == 1) mono else {
+                    historySum += mono - history[historyIndex]
+                    history[historyIndex] = mono
+                    historyIndex = (historyIndex + 1) % taps
+                    (historySum / taps).toFloat()
+                }
                 while (nextSourcePosition <= sourceConsumed) {
                     val fraction = (1.0 - (sourceConsumed - nextSourcePosition)).coerceIn(0.0, 1.0)
                     val value = previous + (current - previous) * fraction.toFloat()
