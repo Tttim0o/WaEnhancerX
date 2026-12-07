@@ -156,6 +156,7 @@
       recUnavailable: 'Recordings could not be loaded. Is the WAEX app installed on the phone?', speed: 'Speed', unknownContact: 'Unknown contact',
       transcribe: 'Transcribe', transcribing: 'Transcribing…', noSpeech: 'No speech found', transcriptFailed: 'Transcription failed',
       transcriptCopy: 'Copy', transcriptLabel: 'Transcript', playFrom: 'Play from {s}',
+      transcriptTooLong: 'The transcript is too long to show here. Open it in the WAEX app on the phone.',
       vtBusy: 'The phone is already transcribing several messages. Try again in a moment.',
       not_audio: 'Only audio can be transcribed.', recordings_unavailable: 'Recordings could not be reached. Is the WAEX app installed on the phone?'
     },
@@ -299,6 +300,7 @@
       recUnavailable: 'Nahrávky sa nepodarilo načítať. Je aplikácia WAEX v telefóne nainštalovaná?', speed: 'Rýchlosť', unknownContact: 'Neznámy kontakt',
       transcribe: 'Prepísať', transcribing: 'Prepisujem…', noSpeech: 'Nenašla sa žiadna reč', transcriptFailed: 'Prepis zlyhal',
       transcriptCopy: 'Kopírovať', transcriptLabel: 'Prepis', playFrom: 'Prehrať od {s}',
+      transcriptTooLong: 'Prepis je príliš dlhý na zobrazenie tu. Otvor ho v aplikácii WAEX v telefóne.',
       vtBusy: 'Telefón už prepisuje viac správ. Skús to o chvíľu.',
       not_audio: 'Prepísať sa dá len zvuk.', recordings_unavailable: 'Nahrávky nie sú dostupné. Je aplikácia WAEX v telefóne nainštalovaná?'
     }
@@ -948,7 +950,13 @@
   } catch (_) { /* private mode */ }
   const vtSave = () => {
     while (vt.known.size > VT_MAX) vt.known.delete(vt.known.keys().next().value);
-    try { localStorage.setItem(VT_KEY, JSON.stringify(Array.from(vt.known))); } catch (_) { /* full or private */ }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { localStorage.setItem(VT_KEY, JSON.stringify(Array.from(vt.known))); return; } catch (_) { /* full or private */ }
+      // Storage full: drop the older half and try again.
+      const drop = Math.ceil(vt.known.size / 2);
+      if (!drop) return;
+      for (const k of Array.from(vt.known.keys()).slice(0, drop)) vt.known.delete(k);
+    }
   };
   const vtKey = (m) => (state.account || state.activeAccount || '') + '|' + m.id;
   /** Asks the phone once per message; every drawn copy of the message waits for the same answer. */
@@ -1993,6 +2001,7 @@
       copy.addEventListener('click', (e) => { e.stopPropagation(); copyText(r.transcript); });
       head.append(copy);
       const text = el('div', 'rectx-text');
+      text.dataset.name = r.name;
       text.tabIndex = 0;
       const stamp = /\[(?:\d+:)?\d{1,2}:\d{2}\]/g;
       let last = 0, m;
@@ -2012,6 +2021,8 @@
       }
       if (last < r.transcript.length) text.append(r.transcript.slice(last));
       box.append(head, text);
+    } else if (status === 'done' && r.transcriptOmitted) {
+      box.append(el('span', 'rectx-note', t('transcriptTooLong')));
     } else if (recPending(r)) {
       box.append(el('span', 'rectx-note', t('transcribing')));
     } else if (status === 'empty') {
@@ -2036,6 +2047,9 @@
     const box = $('callList');
     // Keep a playing recording playing while the list is drawn again.
     const playing = rec.audio;
+    // A redraw (e.g. another recording's transcript finished) keeps the open transcript's scroll.
+    const oldText = box.querySelector('.rectx-text');
+    const textScroll = oldText && oldText.dataset.name === rec.open ? oldText.scrollTop : 0;
     box.textContent = '';
     if (rec.failed) { box.append(el('div', 'section muted', t('recUnavailable'))); return; }
     if (!rec.list) { box.append(el('div', 'section muted', '…')); return; }
@@ -2044,7 +2058,7 @@
     const shown = rec.list.filter((r) => (rec.dir === 'all' || r.direction === rec.dir)
       && (!rec.query || byName(r) || byText(r)));
     if (!shown.length) { box.append(el('div', 'section muted', rec.list.length ? t('noMatches') : t('noRecordings'))); return; }
-    let day = '';
+    let day = '', restore = null;
     for (const r of shown) {
       const label = dayLabel(r.startedAt);
       if (label !== day) { day = label; box.append(el('div', 'section', label)); }
@@ -2071,6 +2085,7 @@
         main.append(player);
         const transcript = recTranscript(r, rec.audio);
         if (transcript) main.append(transcript);
+        restore = transcript && transcript.querySelector('.rectx-text');
       }
       row.append(pic, main);
       const toggle = (e) => {
@@ -2082,6 +2097,7 @@
       row.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.target.closest('.recplayer, .rectx')) toggle(e); });
       box.append(row);
     }
+    if (restore && textScroll) restore.scrollTop = textScroll;
   }
   function svgIcon(id, cls) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -2136,7 +2152,11 @@
       savePrefs();
       speed.textContent = next + '×';
     });
-    for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata', 'ended']) audio.addEventListener(ev, draw);
+    // A reused audio keeps only the newest drawing's listeners, so redraws do not pile them up.
+    const EVENTS = ['play', 'pause', 'timeupdate', 'loadedmetadata', 'ended'];
+    if (audio.waexDraw) for (const ev of EVENTS) audio.removeEventListener(ev, audio.waexDraw);
+    audio.waexDraw = draw;
+    for (const ev of EVENTS) audio.addEventListener(ev, draw);
     box.append(play, seek, time, speed, save);
     draw();
     if (!reused) audio.play().catch(() => { /* the user can press play */ });

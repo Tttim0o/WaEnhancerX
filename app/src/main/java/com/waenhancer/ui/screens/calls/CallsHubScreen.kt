@@ -252,8 +252,19 @@ fun CallsHubScreen() {
         recordingTranscripts = recordingTranscripts + (path to RecordingTranscriptUi("queued", null, null, now))
         val appContext = context.applicationContext
         val target = item.targetPackage.takeIf { it.isNotBlank() && it != "unknown" }
-        coroutineScope.launch(Dispatchers.IO) {
-            runCatching { RecordingTranscriber.enqueue(appContext, path, target) }
+        coroutineScope.launch {
+            val queued = withContext(Dispatchers.IO) {
+                runCatching { RecordingTranscriber.enqueue(appContext, path, target) }.getOrDefault(false)
+            }
+            if (!queued) {
+                // The queue could not be written: show the failure instead of "queued" for a minute.
+                transcriptRequests = transcriptRequests - path
+                recordingTranscripts = recordingTranscripts + (path to RecordingTranscriptUi(
+                    "failed", null,
+                    UiText.get(R.string.waex_ui_transcription_failed, "Transcription failed"),
+                    System.currentTimeMillis()
+                ))
+            }
         }
     }
 
@@ -338,6 +349,8 @@ fun CallsHubScreen() {
     }
 
     fun loadRecordings() {
+        // Picks up transcriptions a killed process left half done.
+        runCatching { RecordingTranscriber.resumePending(context) }
         isLoadingRecordings = true
         recordingsList.clear()
 

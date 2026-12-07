@@ -120,6 +120,24 @@ class CallRecordingStore private constructor(context: Context) : SQLiteOpenHelpe
         )
     }
 
+    /**
+     * Changes an existing transcript row only; returns false when it is gone (the recording was
+     * deleted meanwhile), so a finishing job never brings a deleted recording's row back.
+     */
+    fun updateTranscript(path: String, status: String, text: String?, error: String?): Boolean {
+        val values = ContentValues().apply {
+            put("status", status)
+            if (text == null) putNull("text") else put("text", text)
+            if (error == null) putNull("error") else put("error", error)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update("call_transcripts", values, "recording_path = ?", arrayOf(path)) > 0
+    }
+
+    fun deleteTranscript(path: String) {
+        writableDatabase.delete("call_transcripts", "recording_path = ?", arrayOf(path))
+    }
+
     private fun Cursor.transcript() = CallTranscript(
         status = getString(getColumnIndexOrThrow("status")),
         text = getColumnIndexOrThrow("text").let { if (isNull(it)) null else getString(it) },

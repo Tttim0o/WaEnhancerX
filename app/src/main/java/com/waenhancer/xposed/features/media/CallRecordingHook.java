@@ -15,7 +15,6 @@ import com.waenhancer.xposed.core.devkit.DexSearchEngine;
 import com.waenhancer.utils.ContactNameResolver;
 import com.waenhancer.calls.CallRecordingRules;
 import com.waenhancer.calls.RecordingOutputFiles;
-import com.waenhancer.utils.ContactIdentityPolicy;
 import com.waenhancer.xposed.utils.HookErrors;
 
 import org.luckypray.dexkit.query.FindClass;
@@ -239,31 +238,57 @@ public final class CallRecordingHook extends BaseFeature {
             if (newSession) {
                 session = new Session(callback, snapshot.callId, snapshot.peerJid,
                         snapshot.direction, System.currentTimeMillis());
-                boolean auto = autoStartFor(session);
-                CallRecordingRules.Rule rule = ruleFor(session);
-                String why = rule == CallRecordingRules.Rule.ALWAYS ? " (contact rule: always)"
-                        : rule == CallRecordingRules.Rule.NEVER ? " (contact rule: never)" : "";
-                diag("Call active (" + snapshot.direction + "); " + (auto
-                        ? "recording starts in " + startDelaySeconds() + " s" : "no auto-start, use the button") + why);
                 main.post(this::showButtonOnCallScreen);
-            }
-            if (!autoStartFor(session) || session.stoppedByUser) return;
-            if ((!newSession && recording.get()) || pendingStart != null) return;
-            Session expected = session;
-            pendingStart = worker.schedule(() -> {
-                synchronized (sessionLock) {
-                    if (session != expected) return;
-                    pendingStart = null;
+                Session created = session;
+                if (ruleFor(created, false) == null) {
+                    // A LID peer needs msgstore.db: look it up on the worker, never under
+                    // sessionLock on WhatsApp's callback thread, then decide auto-start there.
+                    worker.execute(() -> {
+                        ruleFor(created, true);
+                        synchronized (sessionLock) {
+                            if (session != created) return;
+                            logCallActive(created);
+                            scheduleAutoStart(created, true);
+                        }
+                    });
+                    return;
                 }
-                if (!canRecord(expected)) return;
-                startRecorder(expected);
-                if (!canRecord(expected)) stopRecorder("call no longer active");
-                main.post(() -> {
-                    CallRecordButton shown = button == null ? null : button.get();
-                    if (shown != null) shown.setRecording(recording.get());
-                });
-            }, startDelaySeconds(), TimeUnit.SECONDS);
+                logCallActive(created);
+            }
+            // Still being decided on the worker, which schedules the start itself.
+            if (session.rule == null) return;
+            scheduleAutoStart(session, newSession);
         }
+    }
+
+    /** Caller holds sessionLock and session.rule is decided. */
+    private void logCallActive(Session current) {
+        boolean auto = autoStartFor(current);
+        CallRecordingRules.Rule rule = current.rule;
+        String why = rule == CallRecordingRules.Rule.ALWAYS ? " (contact rule: always)"
+                : rule == CallRecordingRules.Rule.NEVER ? " (contact rule: never)" : "";
+        diag("Call active (" + current.direction + "); " + (auto
+                ? "recording starts in " + startDelaySeconds() + " s" : "no auto-start, use the button") + why);
+    }
+
+    /** Caller holds sessionLock and current is the session whose rule is decided. */
+    private void scheduleAutoStart(Session current, boolean newSession) {
+        if (!autoStartFor(current) || current.stoppedByUser) return;
+        if ((!newSession && recording.get()) || pendingStart != null) return;
+        Session expected = current;
+        pendingStart = worker.schedule(() -> {
+            synchronized (sessionLock) {
+                if (session != expected) return;
+                pendingStart = null;
+            }
+            if (!canRecord(expected)) return;
+            startRecorder(expected);
+            if (!canRecord(expected)) stopRecorder("call no longer active");
+            main.post(() -> {
+                CallRecordButton shown = button == null ? null : button.get();
+                if (shown != null) shown.setRecording(recording.get());
+            });
+        }, startDelaySeconds(), TimeUnit.SECONDS);
     }
 
     /**
@@ -271,7 +296,7 @@ public final class CallRecordingHook extends BaseFeature {
      * direction), then auto-start is on and this call's direction is one the user wants.
      */
     private boolean autoStartFor(Session current) {
-        CallRecordingRules.Rule rule = ruleFor(current);
+        CallRecordingRules.Rule rule = current.rule;
         if (rule == CallRecordingRules.Rule.NEVER) return false;
         if (rule == CallRecordingRules.Rule.ALWAYS) return true;
         if (!isEnabled(AUTO_START, true)) return false;
@@ -281,8 +306,12 @@ public final class CallRecordingHook extends BaseFeature {
         return true;
     }
 
-    /** Decided once per call: the LID lookup opens msgstore.db, so it never repeats per event. */
-    private CallRecordingRules.Rule ruleFor(Session current) {
+    /**
+     * Decided once per call. A LID peer needs the msgstore.db lookup: without
+     * {@code allowLookup} this then returns null and decides nothing (the caller retries on the
+     * worker); with it, it must not run under sessionLock.
+     */
+    private CallRecordingRules.Rule ruleFor(Session current, boolean allowLookup) {
         CallRecordingRules.Rule cached = current.rule;
         if (cached != null) return cached;
         CallRecordingRules.Rule rule = CallRecordingRules.Rule.DEFAULT;
@@ -293,10 +322,12 @@ public final class CallRecordingHook extends BaseFeature {
                     || (never != null && !never.trim().isEmpty());
             if (anyRule && current.peerJid != null) {
                 List<String> candidates = new ArrayList<>(2);
-                candidates.add(CallRecordingRules.entryFor(current.peerJid));
-                if (ContactIdentityPolicy.isLid(current.peerJid) || current.peerJid.endsWith("@lid")) {
+                String entry = CallRecordingRules.entryFor(current.peerJid);
+                candidates.add(entry);
+                if (entry != null && entry.endsWith("@lid")) {
+                    if (!allowLookup) return null;
                     try {
-                        String phone = ContactNameResolver.INSTANCE.resolveLidToPhone(context, current.peerJid);
+                        String phone = ContactNameResolver.INSTANCE.resolveLidToPhone(context, entry);
                         if (phone != null && !phone.isEmpty()) candidates.add(phone);
                     } catch (Throwable ignored) {
                         // The rule then only matches the LID entry itself.
