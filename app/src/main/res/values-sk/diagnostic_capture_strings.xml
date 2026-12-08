@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diag_capture_title">Pomôž nám opraviť chyby</string>
+    <string name="diag_capture_description">Zapni to, používaj WAEX ako zvyčajne a keď sa niečo pokazí, pošli vývojárom malú správu. Je predvolene vypnuté a zostáva v tvojom telefóne, kým ju nezdieľaš.\n\nUkladá sa najviac 7 dní: obrazovky WAEX, ktoré otvoríš, ktoré nastavenia zmeníš (nikdy nie ich hodnoty), pády WAEX a či sa hooky WAEX v WhatsApp spustili správne.\n\nNikdy sa neukladá: chaty, kontakty, médiá, heslá ani logy iných aplikácií.</string>
+    <string name="diag_capture_enable">Ukladať hlásenia o problémoch</string>
+    <string name="diag_capture_target_exit_enable">Zahrnúť históriu pádov WhatsApp</string>
+    <string name="diag_capture_target_exit_description">Pridá dôvody, prečo Android nedávno zatvoril WhatsApp (pád, zamrznutie, nedostatok pamäte). Po zapnutí raz reštartuj WhatsApp. Vyžaduje Android 11 alebo novší.</string>
+    <string name="diag_capture_share">Zdieľať hlásenie</string>
+    <string name="diag_capture_clear">Zmazať uložené údaje</string>
+    <string name="diag_capture_consent">Pri zdieľaní hlásenie obsahuje aj model telefónu, verzie Androidu a aplikácie a zoznam zapnutých funkcií WAEX. Nič sa neposiela automaticky. Aplikáciu aj príjemcu si vyberáš ty.</string>
+    <string name="diag_capture_no_events">Zatiaľ nie je čo zdieľať. Chvíľu používaj WAEX a skús to znova, keď sa problém objaví.</string>
+    <string name="diag_capture_export_failed">Hlásenie sa nepodarilo vytvoriť. Skontroluj voľné miesto a skús to znova.</string>
+    <string name="diag_capture_share_failed">Žiadna aplikácia nemohla hlásenie prijať. Skús inú aplikáciu v ponuke zdieľania.</string>
+    <string name="diag_capture_pref_failed">Toto nastavenie sa nepodarilo uložiť. Skús to znova.</string>
+    <string name="diag_capture_confirm_clear_title">Zmazať uložené údaje?</string>
+    <string name="diag_capture_confirm_clear_body">Odstráni údaje o problémoch uložené v tvojom telefóne. Hlásenia, ktoré si už zdieľal, to neovplyvní.</string>
+    <string name="diag_capture_cancel">Zrušiť</string>
+    <string name="diag_capture_confirm">Zmazať</string>
+    <string name="diag_capture_cleared">Uložené údaje boli zmazané.</string>
+    <string name="diag_capture_clear_failed">Zmazanie všetkých uložených údajov sa nepodarilo potvrdiť. Skús to znova.</string>
+    <string name="diag_capture_share_chooser">Zdieľať hlásenie WAEX</string>
+</resources>

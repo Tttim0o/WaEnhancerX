@@ -27,6 +27,7 @@ object LocaleHelper {
         LanguageOption("ur", "Urdu", "اردو"),
         LanguageOption("de", "German", "Deutsch"),
         LanguageOption("fr", "French", "Français"),
+        LanguageOption("sk", "Slovak", "Slovenčina"),
         LanguageOption("sl", "Slovenian", "Slovenščina")
     )
 

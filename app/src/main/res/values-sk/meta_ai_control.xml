@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="feat_metaai_title">Odstrániť Meta AI</string>
+    <string name="feat_metaai_desc">Vyber, ktoré časti a vstupné body Meta AI sa majú odstrániť.</string>
+    <string name="meta_ai_remove_home_fab">Odstrániť plávajúce tlačidlo na domovskej</string>
+    <string name="meta_ai_remove_entry_points">Odstrániť vstupné body Meta AI</string>
+    <string name="meta_ai_block_chat">Zablokovať chat s Meta AI</string>
+</resources>

@@ -36,6 +36,7 @@ LOCALES = {
     "values-in": "id",
     "values-pt": "pt",
     "values-ru": "ru",
+    "values-sk": "sk",
     "values-sl": "sl",
     "values-tr": "tr",
     "values-ur": "ur",
