@@ -262,6 +262,7 @@ jobs:
           {
             echo "clean_name=$clean"
             echo "tag=$clean"
+            echo "xposed_tag=${BUILD_VERSION_CODE}-${clean}"
           } >> "$GITHUB_OUTPUT"
 
       # The branch rules only let bypass actors push, so the bump commit needs a real identity.
@@ -364,14 +365,15 @@ jobs:
             release_artifacts/WaEnhancerX-v${{ steps.version.outputs.clean_name }}_release.apk
             release_artifacts/WaEnhancerX-v${{ steps.version.outputs.clean_name }}_debug.apk
 
-      # Stable and beta are also published to the module repository; nightly never is.
+      # Publish every channel to the module repository. Nightly remains a prerelease there,
+      # while beta and stable follow the same release/prerelease policy as the main repository.
       - name: Publish to Xposed module repository
-        if: env.CHANNEL != 'nightly' && env.XPOSED_REPO_TOKEN != ''
+        if: env.XPOSED_REPO_TOKEN != ''
         uses: softprops/action-gh-release@v2
         with:
           repository: Xposed-Modules-Repo/com.waenhancer
           token: ${{ secrets.XPOSED_REPO_TOKEN }}
-          tag_name: ${{ steps.version.outputs.tag }}
+          tag_name: ${{ steps.version.outputs.xposed_tag }}
           name: WaEnhancerX v${{ steps.version.outputs.clean_name }}
           body_path: notes.txt
           prerelease: ${{ env.CHANNEL != 'stable' }}
