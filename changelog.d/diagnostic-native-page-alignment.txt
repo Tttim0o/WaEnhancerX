@@ -1,3 +1,2 @@
 [Improvements]
-- Improve diagnostic native-library alignment for Android devices using 16 KiB
-  memory pages.
+- Updated the bundled diagnostics, licensing and Opus audio libraries for Android devices with 16 KiB memory pages.
