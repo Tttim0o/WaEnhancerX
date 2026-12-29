@@ -1,0 +1,3 @@
+[Community contribution]
+- Thanks to @DemonPalace (#293), @TheKillerMax (#211 and #178), and @saeed-io
+  (#296) for valuable contributions.
