@@ -38,7 +38,7 @@ public final class MainActivity extends Activity {
         final int rounds = getIntent().getIntExtra("rounds", 256);
         final int workers = getIntent().getIntExtra("workers", 4);
         if (id == null || !id.matches("[a-f0-9]{12}") || rounds < 1 || rounds > 1024
-                || workers < 1 || workers > 4 || Build.VERSION.SDK_INT != 34
+                || workers < 1 || workers > 4 || Build.VERSION.SDK_INT != BuildConfig.DEVICE_API
                 || !getPackageName().equals(BuildConfig.APPLICATION_ID)) {
             view.setText("BLOCKED: invalid experiment identity, parameters or Android API");
             return;
@@ -74,6 +74,16 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void verifyNumber(DexKitBridge bridge, Number number, String method) {
+        MethodDataList found = bridge.findMethod(FindMethod.create()
+                .searchPackages("org.thekillermax.waexlab.fixture")
+                .matcher(MethodMatcher.create().addUsingNumber(number)));
+        String expected = "Lorg/thekillermax/waexlab/fixture/Numbers;->" + method;
+        if (found.size() != 1 || !expected.equals(found.get(0).getDescriptor())) {
+            throw new AssertionError("Numeric matcher failed for " + method);
+        }
+    }
+
     private void execute(String id, int rounds, int workers) {
         started = SystemClock.elapsedRealtime();
         int completed = 0;
@@ -98,6 +108,11 @@ public final class MainActivity extends Activity {
                     if (!bridge.isValid()) throw new AssertionError("Bridge invalid after create");
                     bridge.setThreadNum(workers);
                     bridge.setMaxConcurrentQueries(2);
+                    if (round == rounds - 1) {
+                        verifyNumber(bridge, 0.70710678118, "sticker()D");
+                        verifyNumber(bridge, 1.5f, "shortFloat()F");
+                        verifyNumber(bridge, 16384, "integer()I");
+                    }
                     final int c = round % 16;
                     final int m = (round / 16) % 16;
                     record("BEFORE_QUERY_AND_CLOSE", round, "independent positive and absent markers");

@@ -6,7 +6,7 @@ registered callback through an explicit Xposed boundary.
 
 Run from the repository using existing tools/dependencies:
 
-    python qa/test_played_receipt_callback.py --out /new/output/path --kotlinc /kotlin/bin/kotlinc --dexkit-jar /verified/dexkit-2.2.0.jar
+    python qa/test_played_receipt_callback.py --out /new/output/path --kotlinc /kotlin/bin/kotlinc --dexkit-jar /verified/dexkit-2.3.0.jar
 
 Use --java /path/to/java and --javac /path/to/javac when those tools are not on PATH.
 No downloader is present. The output directory must be new so failed attempts remain

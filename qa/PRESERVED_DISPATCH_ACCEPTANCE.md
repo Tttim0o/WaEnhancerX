@@ -19,7 +19,7 @@ deliberate duplicate contract and BuildConfig keys were rejected. These checks
 validate merge structure only.
 
 Fresh Linux verification used Python 3.12.14, Temurin 21.0.13.1+2, Kotlin 2.0.20,
-Robolectric 4.17, the pinned DexKit 2.2.0 public classes JAR and verified offline
+Robolectric 4.17, the pinned DexKit 2.3.0 public classes JAR and verified offline
 API 24/28/34 SDK JARs. All four production/support/provider compilation stages
 completed. The reconciled candidate completed **105 executions with zero
 failures** in 20.416s. The same candidate runner and test fixture against exact

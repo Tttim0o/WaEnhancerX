@@ -9,6 +9,8 @@ parser.add_argument('--sdk-root',type=Path,required=True)
 parser.add_argument('--dependencies',type=Path,required=True)
 parser.add_argument('--out',type=Path,required=True)
 parser.add_argument('--signing-dir',type=Path,help='Optional private development key directory to reuse')
+parser.add_argument('--abi', choices=['x86_64','arm64-v8a'], default='x86_64')
+parser.add_argument('--device-api', type=int, choices=range(24,38), default=34)
 args=parser.parse_args()
 
 ROOT=Path(__file__).resolve().parent
@@ -27,7 +29,7 @@ IDENTITIES={
     'annotations-13.0.jar':'ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478'}
 OUT=args.out.resolve()
 OUT.mkdir(parents=True,exist_ok=False)
-report=dict(status='BUILDING',output=str(OUT),variant=args.variant,steps=[],artifacts=[],inputs=[])
+report=dict(status='BUILDING',output=str(OUT),variant=args.variant,abi=args.abi,device_api=args.device_api,steps=[],artifacts=[],inputs=[])
 
 def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def save():(OUT/'BUILD.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
@@ -47,7 +49,8 @@ def run(name,args,env=None):
 
 try:
     for name,expected in IDENTITIES.items():
-        p=DEPS/name;assert p.is_file() and sha(p)==expected,name
+        p=DEPS/name
+        if not p.is_file() or sha(p)!=expected: raise ValueError('Missing or mismatched dependency: '+name)
         report['inputs'].append(dict(path=str(p),sha256=expected,bytes=p.stat().st_size))
     for p in [ROOT/'MainActivity.java',Path(__file__).resolve(),ANDROID,JDK/('javac'+EXE),JDK/('java'+EXE),BT/'lib/d8.jar',BT/('aapt2'+EXE),BT/'lib/apksigner.jar']:
         assert p.is_file();report['inputs'].append(dict(path=str(p),sha256=sha(p),bytes=p.stat().st_size))
@@ -64,15 +67,24 @@ try:
         for p in (src,classes,dex):p.mkdir()
         with zipfile.ZipFile(DEPS/('dexkit-'+version+'.aar')) as z:
             assert z.testzip() is None
-            lib=z.read('jni/x86_64/libdexkit.so');aar_classes=work/'dexkit-classes.jar';aar_classes.write_bytes(z.read('classes.jar'))
+            lib=z.read(f'jni/{args.abi}/libdexkit.so');aar_classes=work/'dexkit-classes.jar';aar_classes.write_bytes(z.read('classes.jar'))
         build_config=src/'BuildConfig.java'
-        build_config.write_text('package org.thekillermax.waexlab.dexkitlab;\npublic final class BuildConfig { public static final String APPLICATION_ID="'+pkg+'", DEXKIT_VERSION="'+version+'", AAR_SHA256="'+IDENTITIES['dexkit-'+version+'.aar']+'"; }\n',encoding='utf-8')
+        build_config.write_text('package org.thekillermax.waexlab.dexkitlab;\npublic final class BuildConfig { public static final int DEVICE_API='+str(args.device_api)+'; public static final String APPLICATION_ID="'+pkg+'", DEXKIT_VERSION="'+version+'", AAR_SHA256="'+IDENTITIES['dexkit-'+version+'.aar']+'"; }\n',encoding='utf-8')
         fixtures=[]
         for c in range(16):
             p=src/('C%02d.java'%c)
             text='package org.thekillermax.waexlab.fixture;\npublic final class C%02d {\n'%c
             text+=''.join(' public static String m%02d(){ return "WAEX_DK_C%02d_M%02d"; }\n'%(m,c,m) for m in range(16))+'}\n'
             p.write_text(text,encoding='utf-8');fixtures.append(p)
+        numbers=src/'Numbers.java'
+        numbers.write_text('''package org.thekillermax.waexlab.fixture;
+public final class Numbers {
+    public static double sticker() { return 0.70710678118; }
+    public static float shortFloat() { return 1.5f; }
+    public static int integer() { return 16384; }
+}
+''',encoding='utf-8')
+        fixtures.append(numbers)
         fixture_hashes=[sha(p) for p in fixtures]
         cp=os.pathsep.join(str(p) for p in [ANDROID,aar_classes,*common])
         run(label+'-javac',[JDK/('javac'+EXE),'-source','17','-target','17','-encoding','UTF-8','-classpath',cp,'-d',classes,ROOT/'MainActivity.java',build_config,*fixtures])
@@ -87,7 +99,7 @@ try:
         with zipfile.ZipFile(resources) as a,zipfile.ZipFile(unsigned,'w') as z:
             for item in a.infolist():z.writestr(item,a.read(item.filename))
             for p in sorted(dex.glob('classes*.dex')):z.write(p,p.name,compress_type=zipfile.ZIP_STORED)
-            z.writestr('lib/x86_64/libdexkit.so',lib,compress_type=zipfile.ZIP_DEFLATED)
+            z.writestr(f'lib/{args.abi}/libdexkit.so',lib,compress_type=zipfile.ZIP_DEFLATED)
             z.writestr('assets/experiment.json',json.dumps(dict(permission_free=True,synthetic_only=True,expected_marker_methods=256,fixture_hashes=fixture_hashes,harness_sha256=sha(ROOT/'MainActivity.java'),version=version,aar_sha256=IDENTITIES['dexkit-'+version+'.aar'])),compress_type=zipfile.ZIP_DEFLATED)
             z.write(DEPS/('dexkit-'+version+'.pom'),'assets/dexkit-pom.xml',compress_type=zipfile.ZIP_DEFLATED)
         aligned=work/'aligned.apk';run(label+'-align',[BT/('zipalign'+EXE),'-f','4',unsigned,aligned])

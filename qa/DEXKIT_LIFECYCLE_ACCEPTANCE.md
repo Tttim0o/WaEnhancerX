@@ -42,7 +42,7 @@ No rejected Java serialization workaround is reintroduced.
 
 `qa/dexkit-lifecycle/MainActivity.java` is a permission-free ordinary Activity.
 It accepts a unique run ID, 1–1024 rounds and 1–4 native workers, and deliberately
-restricts this recorded experiment to Android API 34. The builder creates 16
+checks the device API selected at build time (default 34). The builder creates 16
 fixture classes containing 16 distinct marker methods each. A 256-round run
 covers all 256 positive identities, with an absent-marker query in each round.
 Even rounds query sequentially; odd rounds use two independent Java callers.
@@ -134,6 +134,22 @@ Afterward stop both owned test packages. Keep the experiment APKs and evidence
 private; uninstalling them is optional after preserving their owned evidence.
 The WhatsApp installation and its data do not need to be changed for this test.
 
+## ARM64 verification on the current Nightly branch
+
+For an ARM64 API 37 device, append `--abi arm64-v8a --device-api 37` to each
+build command. The default target remains x86_64 API 34. The current harness
+also checks an integer, a short-form float and the sticker matcher double
+on the last round. The historical APK hashes below belong to the original
+string-only experiment.
+
+On an API 37 ARM64 emulator with 16 KiB pages, the 2.2.0 process aborted
+with SIGABRT and libdexkit.so frames after 76 completed rounds. Two separate
+2.3.0 processes each completed 256 rounds with 4 workers, matching FINISHED
+and final log events, and the same PID alive two seconds later. Both WAEX
+build variants cold-started on that emulator. The native payloads for all
+four packaged ABIs matched the official 2.3.0 AAR. This run did not exercise
+WhatsApp injection or a physical device.
+
 ## Recorded comparison
 
 Harness source SHA-256:
@@ -171,7 +187,7 @@ not by version name. This repacked APK was not reinstalled. In particular,
 `classes.dex` has SHA-256
 `83eb46f6dd3c0485ab68e6b8d45b163204e43373963d1a43f83813268559c458` in both.
 
-## Limits and acceptance still needed
+## Limits of the original comparison and remaining acceptance
 
 The dependency comparison is an actual Android execution, not a host-JVM mock.
 It is also not a full WAEX build or complete WhatsApp acceptance. The original

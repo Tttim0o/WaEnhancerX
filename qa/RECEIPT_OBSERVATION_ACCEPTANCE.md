@@ -108,7 +108,7 @@ The new selector declarations can also be compiled against the project's real
 DexKit dependency rather than matcher/result doubles:
 
 ```sh
-python3 qa/compile_receipt_dexkit_api.py --dexkit-jar /path/to/dexkit-2.2.0-classes.jar --kotlin-stdlib /path/to/kotlin-stdlib.jar
+python3 qa/compile_receipt_dexkit_api.py --dexkit-jar /path/to/dexkit-2.3.0-classes.jar --kotlin-stdlib /path/to/kotlin-stdlib.jar
 ```
 
 This separate check prints dependency and source hashes and uses actual DexKit

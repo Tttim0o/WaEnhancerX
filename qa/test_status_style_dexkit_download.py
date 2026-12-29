@@ -112,7 +112,7 @@ class DownloadTests(unittest.TestCase):
         return json.loads((self.out / 'dexkit-download.json').read_text())
 
     def assert_no_published_jar(self):
-        self.assertFalse((self.out / 'dexkit-2.2.0.jar').exists())
+        self.assertFalse((self.out / 'dexkit-2.3.0.jar').exists())
 
     def test_success_uses_fixed_url_bounds_and_pins(self):
         self.actions = [self.aar]
@@ -287,7 +287,7 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(self.sleeps, [])
         self.assertEqual(self.receipt()['status'], 'failed')
         self.assertTrue((self.out / 'dexkit-download-attempt-1.payload').is_file())
-        self.assertFalse((self.out / 'dexkit-2.2.0.aar').exists())
+        self.assertFalse((self.out / 'dexkit-2.3.0.aar').exists())
         self.assert_no_published_jar()
 
     def test_oversized_response_is_not_retried(self):
@@ -318,7 +318,7 @@ class DownloadTests(unittest.TestCase):
                     with self.assertRaises((RuntimeError, zipfile.BadZipFile)):
                         runner.dexkit(out)
                 self.assertEqual(len(self.calls), before + 1)
-                self.assertFalse((out / 'dexkit-2.2.0.jar').exists())
+                self.assertFalse((out / 'dexkit-2.3.0.jar').exists())
 
     def test_existing_evidence_is_never_overwritten(self):
         receipt = self.out / 'dexkit-download.json'
