@@ -100,6 +100,8 @@
     <string name="feat_freezelastseen_desc">Votre heure de dernière présence en ligne restera figée</string>
     <string name="feat_ghostmode_t_title">Masquer la saisie</string>
     <string name="feat_ghostmode_t_desc">Les utilisateurs ne peuvent pas voir que vous tapez</string>
+    <string name="feat_typing_as_recording_title">Afficher un enregistrement pendant la saisie</string>
+    <string name="feat_typing_as_recording_desc">Les autres voient « enregistre un message audio… » quand vous écrivez. Le masquage de la saisie et le mode fantôme ont priorité.</string>
     <string name="feat_ghostmode_r_title">Masquer l\'enregistrement audio</string>
     <string name="feat_ghostmode_r_desc">Les utilisateurs ne peuvent pas voir que vous enregistrez de l\'audio</string>
     <string name="feat_stealth_status_view_title">Masquer la vue d\'état</string>
