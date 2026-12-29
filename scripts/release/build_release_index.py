@@ -23,9 +23,9 @@ MAX_FILE_BYTES = 900_000
 CHANNEL_REPOS = {
     "stable": "Xposed-Modules-Repo/com.waenhancer",
     "beta": "Xposed-Modules-Repo/com.waenhancer",
-    "nightly": "WaEnhancerX/WaEnhancerX",
+    "nightly": "WaEnhancerX/WaEnhancer",
 }
-ALLOWED_REPOS = ("WaEnhancerX/WaEnhancerX", "Xposed-Modules-Repo/com.waenhancer")
+ALLOWED_REPOS = (*dict.fromkeys(CHANNEL_REPOS.values()), "WaEnhancerX/WaEnhancerX")
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(beta-(\d+)|nightly\.(\d+)))?$")
 DIGEST = re.compile(r"^sha256:([0-9a-f]{64})$")
 
@@ -38,8 +38,8 @@ def version_name_from_tag(tag):
     return tag.removeprefix("v").removeprefix("V").split("+")[0].strip()
 
 
-def classify(version):
-    """Return (channel, versionCode) or None when the version or its slot is invalid."""
+def classify(version, tag=None):
+    """Return (channel, versionCode), preferring a numeric release tag code."""
     m = VERSION.match(version)
     if not m:
         return None
@@ -49,11 +49,22 @@ def classify(version):
     base = (major * 10000 + minor * 100 + patch) * 1000
     if m[6] is not None:
         n = int(m[6])
-        return ("nightly", base + n) if 1 <= n <= 499 else None
-    if m[5] is not None:
+        if not 1 <= n <= 499:
+            return None
+        channel, code = "nightly", base + n
+    elif m[5] is not None:
         n = int(m[5])
-        return ("beta", base + 500 + n) if 1 <= n <= 498 else None
-    return ("stable", base + 999)
+        if not 1 <= n <= 498:
+            return None
+        channel, code = "beta", base + 500 + n
+    else:
+        channel, code = "stable", base + 999
+    prefix, separator, _ = (tag or "").removeprefix("debug-").partition("-")
+    if separator and prefix.isascii() and prefix.isdecimal() and len(prefix) <= 10:
+        recorded = int(prefix)
+        if code <= recorded <= 2_100_000_000:
+            code = recorded
+    return channel, code
 
 
 def asset_matches(name, version):
@@ -69,7 +80,7 @@ def entry_for(release, channel):
         return None
     tag = (release.get("tag_name") or "").strip()
     version = version_name_from_tag(tag)
-    info = classify(version)
+    info = classify(version, tag)
     if not info or info[0] != channel:
         return None
     assets = []
