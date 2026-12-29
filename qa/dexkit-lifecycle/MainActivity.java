@@ -46,7 +46,8 @@ public final class MainActivity extends Activity {
         if (!RUNNING.compareAndSet(false, true)) {
             view.setText("BLOCKED: a run already owns this process"); return;
         }
-        new Thread(() -> execute(id, rounds, workers), "WAEX-DexKit-lifecycle").start();
+        final boolean useLoader = getIntent().getBooleanExtra("class_loader", false);
+        new Thread(() -> execute(id, rounds, workers, useLoader), "WAEX-DexKit-lifecycle").start();
     }
 
     private synchronized void record(String event, int round, String detail) throws Exception {
@@ -84,7 +85,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void execute(String id, int rounds, int workers) {
+    private void execute(String id, int rounds, int workers, boolean useLoader) {
         started = SystemClock.elapsedRealtime();
         int completed = 0;
         String outcome = "FAIL";
@@ -102,8 +103,10 @@ public final class MainActivity extends Activity {
                 if (SystemClock.elapsedRealtime() - started > 30000) {
                     throw new java.util.concurrent.TimeoutException("Cooperative 30s experiment deadline");
                 }
-                record("BEFORE_CREATE", round, "own APK only");
-                DexKitBridge bridge = DexKitBridge.create(ownApk);
+                record("BEFORE_CREATE", round, useLoader ? "own ClassLoader" : "own APK only");
+                DexKitBridge bridge = useLoader
+                        ? DexKitBridge.create(getClassLoader(), true)
+                        : DexKitBridge.create(ownApk);
                 try {
                     if (!bridge.isValid()) throw new AssertionError("Bridge invalid after create");
                     bridge.setThreadNum(workers);

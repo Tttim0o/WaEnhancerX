@@ -23,7 +23,7 @@ Read execution uses the current exact receipt literal scoped to the resolved job
     python3 qa/test_blue_receipt_recipient_isolation.py
     python3 qa/test_receipt_observation.py
 
-Use JDK 17+ and a complete Kotlin distribution; --kotlinc accepts its launcher. Compilation invokes the compiler JVM, not a fragile batch classpath. DexKit 2.3.0 classes.jar and its downloaded AAR are SHA256-checked. WAEX_QA_DEXKIT_JAR may select an already verified local cache; its bytes are still checked.
+Use JDK 17+ and a complete Kotlin distribution; --kotlinc accepts its launcher. Compilation invokes the compiler JVM, not a fragile batch classpath. DexKit 2.3.1 classes.jar and its downloaded AAR are SHA256-checked. WAEX_QA_DEXKIT_JAR may select an already verified local cache; its bytes are still checked.
 
 The full HideReceiptsHook, BaseFeature, HookRegistrar and ViewHookDispatcher plus policy classes compile. Host classes, Android, Xposed dispatch, DEX search results and four unrelated services are explicit test boundaries. Real DexKit API types compile, but native matching is not executed. HideSeenStore and BlueOnReply service seams do not prove actual SQLite or host queue behavior.
 
@@ -57,7 +57,7 @@ The 14 scenarios / 400 checks cover both callback orders, Ghost/delivery/contact
 Run the normal 101-case matrix first to obtain the pinned DexKit jar, then:
 
 ```sh
-export WAEX_QA_DEXKIT_JAR=/path/to/verified/dexkit-2.3.0.jar
+export WAEX_QA_DEXKIT_JAR=/path/to/verified/dexkit-2.3.1.jar
 python3 qa/test_manual_receipt_retry.py --out /tmp/manual-retry --kotlinc /path/to/kotlinc
 python3 qa/mutate_manual_receipt_retry.py --out /tmp/manual-retry-mutants --kotlinc /path/to/kotlinc
 ```

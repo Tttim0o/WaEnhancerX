@@ -27,8 +27,8 @@ BASE = Path('app/src/main/java/com/waenhancer/xposed/features/customization')
 SOURCES = [BASE / name for name in ('PropsOverrideHook.java', 'StatusStyleHook.java', 'NewSettingsStyleHook.java')]
 FIXTURE = Path('qa/fixtures/status_style/StatusStyleHookChecks.java')
 DEXKIT_SHA256 = '34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5'
-DEXKIT_AAR_SHA256 = '8df532c4126b58490667f71127dc57aef62ccf3578d1d17330f2a1cb8836218e'
-DEXKIT_URL = 'https://repo.maven.apache.org/maven2/org/luckypray/dexkit/2.3.0/dexkit-2.3.0.aar'
+DEXKIT_AAR_SHA256 = 'da4448017a2a66dd299da2a300db05987e253aa6e865ad7a7879a7a48906b373'
+DEXKIT_URL = 'https://repo.maven.apache.org/maven2/org/luckypray/dexkit/2.3.1/dexkit-2.3.1.aar'
 EXPECTED_CHECKS = 83
 DEXKIT_ATTEMPTS = 3
 DEXKIT_ATTEMPT_SECONDS = 30
@@ -235,14 +235,14 @@ def dexkit(out):
         # Integrity failures are definitive, outside the transport retry loop.
         if len(data) > 4 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != DEXKIT_AAR_SHA256:
             raise RuntimeError('DexKit AAR size or identity mismatch')
-        aar = out / 'dexkit-2.3.0.aar'; aar.write_bytes(data)
+        aar = out / 'dexkit-2.3.1.aar'; aar.write_bytes(data)
         with zipfile.ZipFile(aar) as archive:
             if archive.namelist().count('classes.jar') != 1 or archive.getinfo('classes.jar').file_size > 2 * 1024 * 1024:
                 raise RuntimeError('DexKit classes.jar missing, duplicated or oversized')
             classes = archive.read('classes.jar')
         if hashlib.sha256(classes).hexdigest() != DEXKIT_SHA256:
-            raise RuntimeError('Pinned real DexKit 2.3.0 classes.jar required')
-        jar = out / 'dexkit-2.3.0.jar'; jar.write_bytes(classes)
+            raise RuntimeError('Pinned real DexKit 2.3.1 classes.jar required')
+        jar = out / 'dexkit-2.3.1.jar'; jar.write_bytes(classes)
         save('verified')
         return jar
     except Exception as error:
@@ -283,7 +283,7 @@ def main():
         try:
             jar = args.dexkit_jar.resolve() if args.dexkit_jar else dexkit(out)
             if not jar.is_file() or sha(jar) != DEXKIT_SHA256:
-                raise RuntimeError('Pinned real DexKit 2.3.0 classes.jar required')
+                raise RuntimeError('Pinned real DexKit 2.3.1 classes.jar required')
             compiler = shutil.which('kotlinc')
             stdlib = args.kotlin_stdlib
             if stdlib is None:

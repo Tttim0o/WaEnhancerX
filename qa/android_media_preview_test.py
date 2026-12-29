@@ -29,8 +29,8 @@ SOURCES = [JAVA/'xposed/features/media/MediaPreviewHook.kt',
            JAVA/'xposed/utils/HookErrors.java', JAVA/'xposed/utils/HostClassNames.java',
            JAVA/'xposed/utils/HostResourceIds.java']
 MAVEN_CENTRAL = 'https://repo.maven.apache.org/maven2'
-DEXKIT_URL = MAVEN_CENTRAL + '/org/luckypray/dexkit/2.3.0/dexkit-2.3.0.aar'
-DEXKIT_AAR_SHA256 = '8df532c4126b58490667f71127dc57aef62ccf3578d1d17330f2a1cb8836218e'
+DEXKIT_URL = MAVEN_CENTRAL + '/org/luckypray/dexkit/2.3.1/dexkit-2.3.1.aar'
+DEXKIT_AAR_SHA256 = 'da4448017a2a66dd299da2a300db05987e253aa6e865ad7a7879a7a48906b373'
 DEXKIT_SHA256 = '34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5'
 OKHTTP_URL = MAVEN_CENTRAL + '/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar'
 OKHTTP_SHA256 = 'b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0'
@@ -76,9 +76,9 @@ def download_pinned(url, path, expected, limit):
 
 def resolve_apis(args, out):
     apis = out / 'public-apis'
-    dexkit = args.dexkit_jar.resolve() if args.dexkit_jar else apis / 'dexkit-2.3.0.jar'
+    dexkit = args.dexkit_jar.resolve() if args.dexkit_jar else apis / 'dexkit-2.3.1.jar'
     if not args.dexkit_jar:
-        archive = download_pinned(DEXKIT_URL, apis / 'dexkit-2.3.0.aar', DEXKIT_AAR_SHA256, 4 * 1024 * 1024)
+        archive = download_pinned(DEXKIT_URL, apis / 'dexkit-2.3.1.aar', DEXKIT_AAR_SHA256, 4 * 1024 * 1024)
         with zipfile.ZipFile(archive) as bundle:
             matches = [entry for entry in bundle.infolist() if entry.filename == 'classes.jar']
             if len(matches) != 1 or matches[0].file_size > 2 * 1024 * 1024:

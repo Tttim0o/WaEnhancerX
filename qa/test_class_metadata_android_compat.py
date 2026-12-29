@@ -53,7 +53,7 @@ def run(source_root, out, kotlinc, stanza_runner):
     rows = []
     for mode, expected_cases, expected_checks in (("availability", 6, 6), ("contracts", 13, 62)):
         command = ["java", "-ea", "-cp", str(classes), "TestClassMetadataAndroidCompat", mode,
-                   str(receipt_out / "classes"), str(stdlib), str(receipt_out / "dexkit-2.3.0.jar")]
+                   str(receipt_out / "classes"), str(stdlib), str(receipt_out / "dexkit-2.3.1.jar")]
         completed = subprocess.run(command, capture_output=True, timeout=90)
         output = (completed.stdout + completed.stderr).decode("utf-8", errors="replace")
         (out / (mode + ".log")).write_text(output, encoding="utf-8")

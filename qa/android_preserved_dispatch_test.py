@@ -226,11 +226,11 @@ def main():
         if not compiler_jars:raise RuntimeError('Kotlin compiler distribution JARs missing')
         compiler_command=['java','-Dkotlin.home='+str(kotlin_lib.parent),'-cp',os.pathsep.join(map(str,compiler_jars)),
                           'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-kotlin-home',str(kotlin_lib.parent)]
-    dexkit=args.dexkit.resolve() if args.dexkit else out/'dexkit-2.3.0.jar'
+    dexkit=args.dexkit.resolve() if args.dexkit else out/'dexkit-2.3.1.jar'
     if not args.dexkit:
-        url='https://repo.maven.apache.org/maven2/org/luckypray/dexkit/2.3.0/dexkit-2.3.0.aar'
+        url='https://repo.maven.apache.org/maven2/org/luckypray/dexkit/2.3.1/dexkit-2.3.1.aar'
         with urllib.request.urlopen(url,timeout=30) as response:body=response.read(8*1024*1024+1)
-        if len(body)>8*1024*1024 or hashlib.sha256(body).hexdigest()!='8df532c4126b58490667f71127dc57aef62ccf3578d1d17330f2a1cb8836218e':
+        if len(body)>8*1024*1024 or hashlib.sha256(body).hexdigest()!='da4448017a2a66dd299da2a300db05987e253aa6e865ad7a7879a7a48906b373':
             raise RuntimeError('DexKit public AAR identity mismatch')
         with zipfile.ZipFile(io.BytesIO(body)) as archive:dexkit.write_bytes(archive.read('classes.jar'))
     if hashlib.sha256(dexkit.read_bytes()).hexdigest()!='34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5':

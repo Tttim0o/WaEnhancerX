@@ -21,9 +21,9 @@ BT=SDK/'build-tools/36.0.0'; ANDROID=SDK/'platforms/android-36/android.jar'
 DEPS=args.dependencies.resolve()
 IDENTITIES={
     'dexkit-2.2.0.aar':'cf4488da9f721750ce5ff4311e88356cbfcb1d4444c2b519b12d8bdb5f33f2c6',
-    'dexkit-2.3.0.aar':'8df532c4126b58490667f71127dc57aef62ccf3578d1d17330f2a1cb8836218e',
+    'dexkit-2.3.1.aar':'da4448017a2a66dd299da2a300db05987e253aa6e865ad7a7879a7a48906b373',
     'dexkit-2.2.0.pom':'01d99eec00d290bc2ab740bbda67c52668dc041f15a51276272894a1b0eb132e',
-    'dexkit-2.3.0.pom':'3cd1c82d60f25654ae54810b29bab93c00c7a2c2e6d2126522aebd312cea7c07',
+    'dexkit-2.3.1.pom':'d255a4a81aa82c2308acda65a731f20d3b20c53e812fda1966eb89efa325e480',
     'flatbuffers-java-23.5.26.jar':'8d10cac2ea9878896077ba437d76fdb1b9a07f55a863c560bb8a024b04103f8b',
     'kotlin-stdlib-1.5.0.jar':'52283996fe4067cd7330288b96ae67ecd463614dc741172c54d9d349ab6a9cd7',
     'annotations-13.0.jar':'ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478'}
@@ -60,7 +60,7 @@ try:
     if not key.exists():run('create-own-debug-key',[JDK/('keytool'+EXE),'-genkeypair','-keystore',key,'-storetype','JKS','-alias','waex-dexkit-lab','-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=Private WAEX DexKit Laboratory','-storepass:env','WAEX_DK_LAB_PASSWORD','-keypass:env','WAEX_DK_LAB_PASSWORD'],env=env)
     common=[DEPS/x for x in ('flatbuffers-java-23.5.26.jar','kotlin-stdlib-1.5.0.jar','annotations-13.0.jar')]
     fixture_hashes=[]
-    for version,label in [('2.2.0','baseline'),('2.3.0','candidate')]:
+    for version,label in [('2.2.0','baseline'),('2.3.1','candidate')]:
         if label != args.variant: continue
         pkg='org.thekillermax.waexlab.dexkit'+label;work=OUT/label;work.mkdir()
         src=work/'src';classes=work/'classes';dex=work/'dex'

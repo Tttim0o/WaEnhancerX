@@ -374,13 +374,13 @@ def run_contracts(source_root, out, kotlinc):
         target.write_text(content, encoding='utf-8')
         stubs.append(target)
     import urllib.request, zipfile, io
-    dexkit=out/'dexkit-2.3.0.jar'
+    dexkit=out/'dexkit-2.3.1.jar'
     cached=os.environ.get('WAEX_QA_DEXKIT_JAR')
     if cached: shutil.copyfile(cached,dexkit)
     else:
-        url='https://repo.maven.apache.org/maven2/org/luckypray/dexkit/2.3.0/dexkit-2.3.0.aar'
+        url='https://repo.maven.apache.org/maven2/org/luckypray/dexkit/2.3.1/dexkit-2.3.1.aar'
         with urllib.request.urlopen(url,timeout=45) as response:body=response.read(8*1024*1024+1)
-        if hashlib.sha256(body).hexdigest()!='8df532c4126b58490667f71127dc57aef62ccf3578d1d17330f2a1cb8836218e':raise RuntimeError('DexKit AAR mismatch')
+        if hashlib.sha256(body).hexdigest()!='da4448017a2a66dd299da2a300db05987e253aa6e865ad7a7879a7a48906b373':raise RuntimeError('DexKit AAR mismatch')
         with zipfile.ZipFile(io.BytesIO(body)) as archive:dexkit.write_bytes(archive.read('classes.jar'))
     if hashlib.sha256(dexkit.read_bytes()).hexdigest()!='34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5':raise RuntimeError('DexKit JAR mismatch')
     kotlin_home=Path(kotlinc).resolve().parents[1];stdlib=kotlin_home/'lib/kotlin-stdlib.jar'

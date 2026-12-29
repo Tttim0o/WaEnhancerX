@@ -3,7 +3,7 @@
 ## Product change and supported cause
 
 The version catalog at upstream `0aaffab0270a3d0832bef2895f6457f3792fd74a`
-selects `org.luckypray:dexkit:2.2.0`. This change selects the official `2.3.0`
+selects `org.luckypray:dexkit:2.2.0`. This change selects the official `2.3.1`
 artifact. It does not change WAEX resolver rules, licensing, signing, permissions,
 cache policy, or the existing Java bridge lease protocol.
 
@@ -73,7 +73,7 @@ Windows executions.
 
 Obtain these public files from Maven Central into a dedicated dependency
 directory. The builder requires their exact hashes and performs no network
-requests. `dexkit-2.2.0` and `dexkit-2.3.0` are under
+requests. `dexkit-2.2.0` and `dexkit-2.3.1` are under
 `https://repo.maven.apache.org/maven2/org/luckypray/dexkit/<version>/`.
 The other coordinates are `com.google.flatbuffers:flatbuffers-java:23.5.26`,
 `org.jetbrains.kotlin:kotlin-stdlib:1.5.0` and `org.jetbrains:annotations:13.0`.
@@ -82,9 +82,9 @@ Original POM/license metadata is preserved; no third-party license is changed.
 | Input | SHA-256 |
 | --- | --- |
 | dexkit-2.2.0.aar | `cf4488da9f721750ce5ff4311e88356cbfcb1d4444c2b519b12d8bdb5f33f2c6` |
-| dexkit-2.3.0.aar | `8df532c4126b58490667f71127dc57aef62ccf3578d1d17330f2a1cb8836218e` |
+| dexkit-2.3.1.aar | `da4448017a2a66dd299da2a300db05987e253aa6e865ad7a7879a7a48906b373` |
 | dexkit-2.2.0.pom | `01d99eec00d290bc2ab740bbda67c52668dc041f15a51276272894a1b0eb132e` |
-| dexkit-2.3.0.pom | `3cd1c82d60f25654ae54810b29bab93c00c7a2c2e6d2126522aebd312cea7c07` |
+| dexkit-2.3.1.pom | `d255a4a81aa82c2308acda65a731f20d3b20c53e812fda1966eb89efa325e480` |
 | flatbuffers-java-23.5.26.jar | `8d10cac2ea9878896077ba437d76fdb1b9a07f55a863c560bb8a024b04103f8b` |
 | kotlin-stdlib-1.5.0.jar | `52283996fe4067cd7330288b96ae67ecd463614dc741172c54d9d349ab6a9cd7` |
 | annotations-13.0.jar | `ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478` |
@@ -149,6 +149,19 @@ and final log events, and the same PID alive two seconds later. Both WAEX
 build variants cold-started on that emulator. The native payloads for all
 four packaged ABIs matched the official 2.3.0 AAR. This run did not exercise
 WhatsApp injection or a physical device.
+
+## DexKit 2.3.1 verification
+
+The API 37 ARM64 emulator reported a page size of 16384 bytes. DexKit 2.3.1
+completed four independent 256-round runs with four native workers. Two
+opened the test APK by file path. Two loaded its DEX through
+`DexKitBridge.create(getClassLoader(), true)`, matching the WAEX fallback.
+Each run completed the string and numeric matcher checks and kept the same
+process alive after the final log marker. To exercise the ClassLoader path,
+add `--ez class_loader true` to the launch command above.
+
+These tests exercised the isolated app. WhatsApp hook verification still
+requires a supported WhatsApp installation with WAEX enabled.
 
 ## Recorded comparison
 
