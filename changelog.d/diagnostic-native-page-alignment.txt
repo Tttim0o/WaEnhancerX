@@ -1,2 +1,3 @@
 [Improvements]
-- Updated the bundled diagnostics, licensing and Opus audio libraries for Android devices with 16 KiB memory pages.
+- Improved compatibility with Android devices that use 16 KiB memory pages by
+  aligning the bundled diagnostics, licensing, and Opus audio libraries.

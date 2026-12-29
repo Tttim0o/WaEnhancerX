@@ -1,2 +1,4 @@
 [Added]
-- Show Recording While Typing lets others see a voice recording indicator while you type. Hide Typing and Ghost Mode still take priority.
+- Added Show Recording While Typing under Controls → Privacy. When enabled,
+  others see a recording indicator while you type. Hide Typing and Ghost Mode
+  still take priority.
