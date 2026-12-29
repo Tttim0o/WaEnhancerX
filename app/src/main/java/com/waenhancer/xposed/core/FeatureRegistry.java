@@ -250,7 +250,8 @@ public final class FeatureRegistry {
                 () -> new ScreenshotRestrictionBypassHook(context, classLoader, prefs));
 
         registerFeature(TypingPrivacyHook.class, "Privacy",
-                () -> privacy.anyAvailable(PrivacyToggle.HIDE_TYPING, PrivacyToggle.HIDE_RECORDING)
+                () -> privacy.anyAvailable(PrivacyToggle.HIDE_TYPING, PrivacyToggle.HIDE_RECORDING,
+                        PrivacyToggle.TYPING_AS_RECORDING)
                         || privacy.hasContactRules(),
                 () -> new TypingPrivacyHook(context, classLoader, prefs));
 

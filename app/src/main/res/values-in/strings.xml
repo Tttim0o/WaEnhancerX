@@ -100,6 +100,8 @@
     <string name="feat_freezelastseen_desc">Waktu terakhir terlihat Anda akan dibekukan</string>
     <string name="feat_ghostmode_t_title">Sembunyikan Pengetikan</string>
     <string name="feat_ghostmode_t_desc">Pengguna tidak dapat melihat bahwa Anda sedang mengetik</string>
+    <string name="feat_typing_as_recording_title">Tampilkan status merekam saat mengetik</string>
+    <string name="feat_typing_as_recording_desc">Orang lain melihat “merekam audio…” saat Anda mengetik. Sembunyikan Pengetikan dan Mode Hantu diutamakan.</string>
     <string name="feat_ghostmode_r_title">Sembunyikan Rekaman Audio</string>
     <string name="feat_ghostmode_r_desc">Pengguna tidak dapat melihat bahwa Anda sedang merekam audio</string>
     <string name="feat_stealth_status_view_title">Sembunyikan Tampilan Status</string>

@@ -100,6 +100,8 @@
     <string name="feat_freezelastseen_desc">تجميد وقت آخر ظهور لك ليبقى ثابتًا</string>
     <string name="feat_ghostmode_t_title">إخفاء الكتابة</string>
     <string name="feat_ghostmode_t_desc">لا يمكن للمستخدمين رؤية أنك تكتب</string>
+    <string name="feat_typing_as_recording_title">إظهار التسجيل أثناء الكتابة</string>
+    <string name="feat_typing_as_recording_desc">يرى الآخرون «يسجّل مقطعًا صوتيًا…» أثناء الكتابة. تكون الأولوية لإخفاء الكتابة ووضع الشبح.</string>
     <string name="feat_ghostmode_r_title">إخفاء تسجيل الصوت</string>
     <string name="feat_ghostmode_r_desc">لا يمكن للمستخدمين رؤية أنك تقوم بتسجيل الصوت</string>
     <string name="feat_stealth_status_view_title">إخفاء عرض الحالة</string>
