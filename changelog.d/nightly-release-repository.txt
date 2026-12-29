@@ -1,2 +1,0 @@
-[Fixes]
-- Restored in-app Nightly update downloads after the project repository rename.
