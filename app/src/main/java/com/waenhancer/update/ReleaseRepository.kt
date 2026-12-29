@@ -60,7 +60,9 @@ data class WaexRelease(
 
 object ReleaseRepository {
     /** Repositories whose release assets and pages may be trusted. */
-    internal val ALLOWED_REPOSITORIES = listOf("WaEnhancerX/WaEnhancerX", "Xposed-Modules-Repo/com.waenhancer")
+    internal val ALLOWED_REPOSITORIES = listOf(
+        "WaEnhancerX/WaEnhancer", "WaEnhancerX/WaEnhancerX", "Xposed-Modules-Repo/com.waenhancer"
+    )
 
     /**
      * Repository serving each channel through the GitHub Releases API fallback: stable and beta
@@ -260,14 +262,14 @@ object ReleaseRepository {
     fun versionCode(version: String): Long = UpdateChannel.versionCodeOf(version) ?: 0L
 
     internal fun versionCodeFromTag(tagName: String): Long {
-        val tag = tagName.trim()
+        val legacyCode = versionCode(versionFromTag(tagName))
+        if (legacyCode == 0L) return 0L
+        val tag = tagName.trim().removePrefix("debug-")
         val prefix = tag.substringBefore('-', missingDelimiterValue = "")
         // New release tags carry the APK's actual monotonic versionCode. Older semantic-only
         // tags remain supported through the legacy name-derived formula.
-        if (prefix.length in 5..10 && prefix.all(Char::isDigit)) {
-            return prefix.toLongOrNull() ?: 0L
-        }
-        return versionCode(versionFromTag(tag))
+        val recorded = prefix.toLongOrNull()?.takeIf { it in legacyCode..2_100_000_000L }
+        return recorded ?: legacyCode
     }
 
     fun versionFromTag(tagName: String): String {

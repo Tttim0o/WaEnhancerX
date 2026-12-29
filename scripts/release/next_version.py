@@ -72,12 +72,11 @@ def scan_tags(tags):
 def release_code(tag):
     """Return the code recorded by a numeric tag, or the legacy code for old semantic tags."""
     value = tag.strip()
-    numeric = re.match(r"^(\d+)-(.+)$", value)
-    if numeric:
-        try:
-            return int(numeric[1])
-        except ValueError:
-            return None
+    if not TAG_RE.fullmatch(value):
+        return None
+    prefix, _, _ = value.partition("-")
+    if prefix.isascii() and prefix.isdecimal():
+        return int(prefix)
     try:
         version_name = value.removeprefix("v")
         base, beta_counter, nightly_counter = parse_name(version_name)
@@ -94,7 +93,7 @@ def release_code(tag):
         return None
 
 
-def next_version(channel, current_name, tags, sha=None):
+def next_version(channel, current_name, tags, sha=None, current_code=0):
     """Return (version_code, version_name, base_version)."""
     base, cur_beta, cur_nightly = parse_name(current_name)
     stable, beta, nightly = scan_tags(tags)
@@ -113,8 +112,9 @@ def next_version(channel, current_name, tags, sha=None):
         counter = max(seen, recorded) + 1
     code, name = version.compute(channel, base_text, counter, sha)
     prior_codes = [value for value in (release_code(tag) for tag in tags) if value is not None]
-    if prior_codes:
-        code = max(code, max(prior_codes) + 1)
+    code = max(code, max([current_code, *prior_codes]) + 1)
+    if code > version.MAX_VERSION_CODE:
+        raise version.VersionError(f"versionCode {code} exceeds Android limit {version.MAX_VERSION_CODE}")
     return code, name, base_text
 
 
@@ -147,7 +147,12 @@ def main(argv=None):
             tags = Path(args.tags_file).read_text(encoding="utf-8").split()
         else:
             tags = subprocess.run(["git", "tag"], capture_output=True, text=True, check=True).stdout.split()
-        code, name, base = next_version(args.channel, read_name(args.properties), tags, args.sha)
+        recorded_code = re.search(r"(?m)^VERSION_CODE=(\d+)\s*$",
+                                  Path(args.properties).read_text(encoding="utf-8"))
+        if not recorded_code:
+            raise version.VersionError("valid VERSION_CODE missing from gradle.properties")
+        code, name, base = next_version(args.channel, read_name(args.properties), tags, args.sha,
+                                        current_code=int(recorded_code[1]))
         if args.write:
             write_properties(args.properties, code, name)
     except (version.VersionError, subprocess.CalledProcessError, OSError) as error:

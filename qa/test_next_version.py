@@ -46,6 +46,18 @@ except version.VersionError:
 # Ordering across channels for one base.
 check(nv("nightly", "2.0.9", TAGS)[0] < nv("beta", "2.0.9", TAGS)[0] < nv("stable", "2.0.9", TAGS)[0], "channel order")
 
+published = ["20009999-2.0.9", "2.1.0-beta-2", "2.1.0-nightly.13"]
+check(nv("nightly", "2.1.0-nightly.13", published) == (20100503, "2.1.0-nightly.14+0123456"),
+      "nightly 14 upgrades beta 2")
+published.append("20100503-2.1.0-nightly.14")
+check(nv("beta", "2.1.0-beta-2", published) == (20100504, "2.1.0-beta-3"),
+      "beta 3 upgrades nightly 14")
+published.append("20100504-2.1.0-beta-3")
+check(nv("nightly", "2.1.0-nightly.14", published) == (20100505, "2.1.0-nightly.15+0123456"),
+      "nightly 15 upgrades beta 3")
+check(nv("nightly", "2.1.0-nightly.14", published + ["20100999-2.1.0"])[0] > 20100999,
+      "nightly after stable updates to a new base")
+
 with tempfile.TemporaryDirectory() as d:
     p = Path(d) / "gradle.properties"
     p.write_text("A=1\nVERSION_CODE=20800\nVERSION_NAME=2.0.8\nDEV_GH=x\n")

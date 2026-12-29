@@ -54,7 +54,7 @@ beta = b.build_channel("beta", rels)
 check([e["version_name"] for e in stable] == ["2.0.8"], f"stable entries {stable}")
 check(len(beta) == 1 and beta[0]["tag"] == "17109-1.7.1-beta-9", "duplicate beta prefers numeric tag")
 check(b.build_channel("nightly", rels) == [], "no nightlies")
-check(stable[0]["version_code"] == 20800 and stable[0]["assets"][0]["sha256"] == "a" * 64, "entry fields")
+check(stable[0]["version_code"] == 20008999 and stable[0]["assets"][0]["sha256"] == "a" * 64, "entry fields")
 
 check(b.classify("2.1.0-nightly.14", "20100503-2.1.0-nightly.14") == ("nightly", 20100503),
       "numeric nightly tag preserves actual code")
