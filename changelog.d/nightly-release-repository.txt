@@ -1,0 +1,2 @@
+[Fixes]
+- Restore Nightly update downloads after the project repository rename.

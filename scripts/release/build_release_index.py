@@ -25,7 +25,6 @@ CHANNEL_REPOS = {
     "beta": "Xposed-Modules-Repo/com.waenhancer",
     "nightly": "WaEnhancerX/WaEnhancer",
 }
-ALLOWED_REPOS = (*dict.fromkeys(CHANNEL_REPOS.values()), "WaEnhancerX/WaEnhancerX")
 VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-(beta-(\d+)|nightly\.(\d+)))?$")
 DIGEST = re.compile(r"^sha256:([0-9a-f]{64})$")
 
@@ -87,7 +86,7 @@ def entry_for(release, channel):
     for a in release.get("assets") or []:
         url, name = a.get("browser_download_url") or "", a.get("name") or ""
         digest = DIGEST.match(a.get("digest") or "")
-        ok_url = any(url.startswith(f"https://github.com/{r}/releases/download/") for r in ALLOWED_REPOS)
+        ok_url = url.startswith(f"https://github.com/{CHANNEL_REPOS[channel]}/releases/download/")
         if digest and ok_url and asset_matches(name, version) and (a.get("size") or 0) > 0:
             assets.append({"name": name, "url": url, "size": a["size"], "sha256": digest[1]})
     if not assets:
