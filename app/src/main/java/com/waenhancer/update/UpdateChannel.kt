@@ -87,7 +87,9 @@ data class InstalledBuild(val versionName: String, val versionCode: Long) {
          */
         fun of(versionName: String, packageVersionCode: Long) = InstalledBuild(
             versionName,
-            UpdateChannel.versionCodeOf(versionName) ?: packageVersionCode
+            packageVersionCode.takeIf { it > 0L }
+                ?: UpdateChannel.versionCodeOf(versionName)
+                ?: 0L
         )
 
         fun read(context: Context): InstalledBuild {

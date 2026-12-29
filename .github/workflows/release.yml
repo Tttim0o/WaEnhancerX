@@ -261,7 +261,9 @@ jobs:
           clean="${BUILD_VERSION_NAME%%+*}"
           {
             echo "clean_name=$clean"
-            echo "tag=$clean"
+            # Prefix every new release tag with its actual Android versionCode so the
+            # release index can preserve channel-switch ordering across beta/nightly.
+            echo "tag=${BUILD_VERSION_CODE}-${clean}"
             echo "xposed_tag=${BUILD_VERSION_CODE}-${clean}"
           } >> "$GITHUB_OUTPUT"
 

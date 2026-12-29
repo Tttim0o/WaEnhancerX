@@ -38,14 +38,21 @@ def version_name_from_tag(tag):
     return tag.removeprefix("v").removeprefix("V").split("+")[0].strip()
 
 
-def classify(version):
-    """Return (channel, versionCode) or None when the version or its slot is invalid."""
+def classify(version, tag=None):
+    """Return (channel, versionCode), preferring a numeric release tag code."""
     m = VERSION.match(version)
     if not m:
         return None
     major, minor, patch = int(m[1]), int(m[2]), int(m[3])
     if major > 209 or minor > 99 or patch > 99:
         return None
+    if tag:
+        prefix = tag.split("-", 1)[0]
+        if prefix.isdigit() and 5 <= len(prefix) <= 10:
+            code = int(prefix)
+            if code > 0:
+                channel = "nightly" if m[6] is not None else "beta" if m[5] is not None else "stable"
+                return channel, code
     base = (major * 10000 + minor * 100 + patch) * 1000
     if m[6] is not None:
         n = int(m[6])
@@ -69,7 +76,7 @@ def entry_for(release, channel):
         return None
     tag = (release.get("tag_name") or "").strip()
     version = version_name_from_tag(tag)
-    info = classify(version)
+    info = classify(version, tag)
     if not info or info[0] != channel:
         return None
     assets = []

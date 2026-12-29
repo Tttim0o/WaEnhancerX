@@ -259,7 +259,16 @@ object ReleaseRepository {
     /** Version code of a version name on the channel scale; 0 when the name is invalid. */
     fun versionCode(version: String): Long = UpdateChannel.versionCodeOf(version) ?: 0L
 
-    internal fun versionCodeFromTag(tagName: String): Long = versionCode(versionFromTag(tagName))
+    internal fun versionCodeFromTag(tagName: String): Long {
+        val tag = tagName.trim()
+        val prefix = tag.substringBefore('-', missingDelimiterValue = "")
+        // New release tags carry the APK's actual monotonic versionCode. Older semantic-only
+        // tags remain supported through the legacy name-derived formula.
+        if (prefix.length in 5..10 && prefix.all(Char::isDigit)) {
+            return prefix.toLongOrNull() ?: 0L
+        }
+        return versionCode(versionFromTag(tag))
+    }
 
     fun versionFromTag(tagName: String): String {
         val tag = tagName.trim().removePrefix("debug-")

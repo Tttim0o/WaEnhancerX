@@ -8,7 +8,10 @@ version and counter; the version code is computed by version.py's formula.
 Base version: the current base, unless that base already has a stable release tag, in which
 case it moves to the next patch (the patch rolls over at 9: 2.0.9 -> 2.1.0, 2.9.9 -> 3.0.0).
 Counter (beta, nightly): one above the highest counter already tagged or recorded for that
-channel and base.
+channel and base. The Android versionCode is then kept globally monotonic: a new release
+always exceeds every versionCode recoverable from an existing release tag. This prevents a
+nightly published after beta, or a later beta published after nightly, from being treated as
+a downgrade by Android.
 
 Usage: next_version.py --channel beta --sha <commit> [--properties gradle.properties]
                        [--tags-file FILE | tags are read from `git tag`] [--write]
@@ -66,6 +69,31 @@ def scan_tags(tags):
     return stable, beta, nightly
 
 
+def release_code(tag):
+    """Return the code recorded by a numeric tag, or the legacy code for old semantic tags."""
+    value = tag.strip()
+    numeric = re.match(r"^(\d+)-(.+)$", value)
+    if numeric:
+        try:
+            return int(numeric[1])
+        except ValueError:
+            return None
+    try:
+        version_name = value.removeprefix("v")
+        base, beta_counter, nightly_counter = parse_name(version_name)
+        channel = "stable"
+        counter = None
+        if beta_counter is not None:
+            channel, counter = "beta", beta_counter
+        elif nightly_counter is not None:
+            channel, counter = "nightly", nightly_counter
+        code, _ = version.compute(channel, ".".join(map(str, base)), counter,
+                                  "0123456" if channel == "nightly" else None)
+        return code
+    except (ValueError, version.VersionError):
+        return None
+
+
 def next_version(channel, current_name, tags, sha=None):
     """Return (version_code, version_name, base_version)."""
     base, cur_beta, cur_nightly = parse_name(current_name)
@@ -84,6 +112,9 @@ def next_version(channel, current_name, tags, sha=None):
             recorded = 0
         counter = max(seen, recorded) + 1
     code, name = version.compute(channel, base_text, counter, sha)
+    prior_codes = [value for value in (release_code(tag) for tag in tags) if value is not None]
+    if prior_codes:
+        code = max(code, max(prior_codes) + 1)
     return code, name, base_text
 
 
