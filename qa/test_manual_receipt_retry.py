@@ -164,7 +164,7 @@ for name,content in stubs.items():
  else:stub_paths.append(f)
 fixture=a.out/'ManualReceiptRetryChecks.java';fixture.write_text(java,encoding='utf-8')
 kotlin=Path(a.kotlinc).resolve().parents[1];stdlib=kotlin/'lib/kotlin-stdlib.jar';assert stdlib.is_file(),'Complete Kotlin distribution required'
-dexkit=Path(os.environ['WAEX_QA_DEXKIT_JAR']);assert hashlib.sha256(dexkit.read_bytes()).hexdigest()=='195979d9576ba6d68a1c60bdd3e38cd3aed068d4e0c5c6c99caa50bc25fcb9f1'
+dexkit=Path(os.environ['WAEX_QA_DEXKIT_JAR']);assert hashlib.sha256(dexkit.read_bytes()).hexdigest()=='34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5'
 cp=os.pathsep.join(map(str,[classes,stdlib,dexkit]))
 def command(args,name,negative=False):
  r=subprocess.run(list(map(str,args)),capture_output=True,timeout=90);(a.out/name).write_bytes(r.stdout+r.stderr)

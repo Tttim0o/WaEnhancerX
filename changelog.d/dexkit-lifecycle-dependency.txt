@@ -1,0 +1,2 @@
+[Fixes]
+- Updated DexKit to 2.3.1 to address crashes when loading DEX files and closing the query pool.
