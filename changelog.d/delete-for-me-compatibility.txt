@@ -1,3 +1,0 @@
-[Fixes]
-- Fixed an issue where Preserve Delete for Me could report that the
-  WhatsApp version was unsupported and fail to save selected messages.
