@@ -1,6 +1,8 @@
 package com.waenhancer.xposed.features.conversation
 
 import android.content.Context
+import android.content.DialogInterface
+import android.widget.CheckBox
 import android.content.SharedPreferences
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
@@ -93,13 +95,14 @@ class PreserveDeleteForMeHook(
         runCatching { WaMessage.init(context, classLoader) }.onFailure { reportFailure("message contract unavailable") }
         val primary = resolveDeleteForMeMethod()
         val methods = listOfNotNull(primary, resolveStoreDelete()).distinct()
+        val selectionAction = primary?.takeIf { it.name == "run" || it.name == "onClick" }
         val installed = methods.filter { method ->
             runCatching {
                 XposedBridge.hookMethod(method, object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isEnabled(PREF_KEY, false)) return
-                        // A shared Runnable only qualifies when its selection matches actual rows.
-                        if (method.name == "run") {
+                        // A selection callback only qualifies when its selection matches actual rows.
+                        if (method == selectionAction) {
                             val outer = isDeleteForMeInProgress()
                             if (!outer) queuedIds.set(mutableSetOf())
                             if (!captureRunnableMessages(param.thisObject)) {
@@ -124,7 +127,7 @@ class PreserveDeleteForMeHook(
         val sqlHooks = listOf("delete", "execSQL").count { operation ->
             runCatching { hookDatabaseDeleteForMe(operation) }.getOrDefault(false)
         }
-        check(sqlHooks > 0 || installed.any { it.name == "run" }) { "Delete for Me SQL hooks unavailable" }
+        check(sqlHooks > 0 || selectionAction in installed) { "Delete for Me SQL hooks unavailable" }
         XposedBridge.log("$TAG installed actions=${installed.size} sql=$sqlHooks")
     }
 
@@ -435,8 +438,32 @@ class PreserveDeleteForMeHook(
 
     private fun resolveDeleteForMeMethod(): Method? = runCatching {
         DexSearchEngine.getInstance().findMethodWithCache(context, classLoader,
-            "waex_delete_for_me_method_v7", ::resolveCurrentDeleteForMeRunnable)
+            "waex_delete_for_me_method_v8") { bridge, loader ->
+            runCatching { resolveCurrentDeleteForMeRunnable(bridge, loader) }
+                .onFailure { reportFailure("delete worker lookup failed") }
+                .getOrNull() ?: resolveLocalDeleteClick(bridge, loader)
+        }
     }.getOrNull()
+
+    // Some builds inline or wrap the worker. Both delete buttons write this preference,
+    // but only the local listener captures the live checkbox alongside the selection.
+    private fun resolveLocalDeleteClick(bridge: DexKitBridge, loader: ClassLoader): Method? =
+        bridge.findMethod(FindMethod.create().matcher(
+            MethodMatcher.create().addUsingString("pref_delete_media", StringMatchType.Equals)
+        )).filter {
+            it.name == "onClick" && it.paramTypeNames == listOf("android.content.DialogInterface", "int") &&
+                it.returnTypeName == "void"
+        }.mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() }
+            .filter(::isLocalDeleteListener)
+            .distinct().singleOrNull()
+
+    private fun isLocalDeleteListener(method: Method): Boolean {
+        val owner = method.declaringClass
+        if (!DialogInterface.OnClickListener::class.java.isAssignableFrom(owner)) return false
+        val fields = owner.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
+        return fields.any { CheckBox::class.java.isAssignableFrom(it.type) } &&
+            fields.count { Collection::class.java.isAssignableFrom(it.type) } == 1
+    }
 
     // This entry point can be called on a different worker than the dialog Runnable.
     private fun resolveStoreDelete(): Method? = runCatching {
