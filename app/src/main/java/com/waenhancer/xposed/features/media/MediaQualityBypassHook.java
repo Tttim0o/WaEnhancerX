@@ -143,7 +143,7 @@ public class MediaQualityBypassHook extends BaseFeature {
      * MobileConfig values. User-authored custom props are loaded afterwards and therefore
      * retain final priority.
      */
-    public static void configurePropertyOverrides(boolean imageEnabled) {
+    public static void configurePropertyOverrides(boolean imageEnabled, boolean videoEnabled) {
         for (int id : IMAGE_MAX_SIZE_PROPS) {
             PropsOverrideHook.setIntegerOverride(id, imageEnabled, IMAGE_MAX_KB);
         }
@@ -157,8 +157,10 @@ public class MediaQualityBypassHook extends BaseFeature {
         PropsOverrideHook.setBooleanOverride(9569, imageEnabled, false);
         PropsOverrideHook.setBooleanOverride(26289, imageEnabled, true);
         PropsOverrideHook.setBooleanOverride(22375, imageEnabled, true);
-        // WhatsApp's manual quality calculation can replace the configured values.
-        PropsOverrideHook.setBooleanOverride(14447, imageEnabled, false);
+        // WhatsApp's own video-quality calculation can replace the configured video
+        // values, so only disable it when the video quality bypass is on; tying it to
+        // the image toggle instead left it disabled whenever only image quality was on.
+        PropsOverrideHook.setBooleanOverride(14447, videoEnabled, false);
     }
 
     private void hookImageQuality() {

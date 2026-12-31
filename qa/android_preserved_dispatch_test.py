@@ -9,7 +9,7 @@ from pathlib import Path
 import argparse,hashlib,json,os,re,shutil,subprocess,zipfile,urllib.request,io
 
 ROOT=Path(__file__).resolve().parents[1]
-EXPECTED_TESTS=105
+EXPECTED_TESTS=108
 PKG=Path('app/src/main/java/com/waenhancer')
 PRODUCTION=[
  PKG/'xposed/features/conversation/PreserveDeleteForMeHook.kt',
@@ -19,6 +19,11 @@ PRODUCTION=[
  PKG/'xposed/core/HookRegistrar.java',
  PKG/'xposed/core/ViewHookDispatcher.java',
  PKG/'xposed/core/db/PreservedMessageStore.kt',
+ PKG/'xposed/core/db/MessageStore.kt',
+ PKG/'xposed/core/wa/WaMessage.java',
+ PKG/'xposed/core/wa/WaJid.java',
+ PKG/'xposed/core/wa/WaTargets.java',
+ PKG/'utils/ContactNameResolver.kt',
  PKG/'utils/ContactIdentityPolicy.java',
  PKG/'utils/DeclaredWhatsAppTargets.java',
  PKG/'config/PreferenceSchema.java',
@@ -221,14 +226,14 @@ def main():
         if not compiler_jars:raise RuntimeError('Kotlin compiler distribution JARs missing')
         compiler_command=['java','-Dkotlin.home='+str(kotlin_lib.parent),'-cp',os.pathsep.join(map(str,compiler_jars)),
                           'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-kotlin-home',str(kotlin_lib.parent)]
-    dexkit=args.dexkit.resolve() if args.dexkit else out/'dexkit-2.2.0.jar'
+    dexkit=args.dexkit.resolve() if args.dexkit else out/'dexkit-2.3.1.jar'
     if not args.dexkit:
-        url='https://repo.maven.apache.org/maven2/org/luckypray/dexkit/2.2.0/dexkit-2.2.0.aar'
+        url='https://repo.maven.apache.org/maven2/org/luckypray/dexkit/2.3.1/dexkit-2.3.1.aar'
         with urllib.request.urlopen(url,timeout=30) as response:body=response.read(8*1024*1024+1)
-        if len(body)>8*1024*1024 or hashlib.sha256(body).hexdigest()!='cf4488da9f721750ce5ff4311e88356cbfcb1d4444c2b519b12d8bdb5f33f2c6':
+        if len(body)>8*1024*1024 or hashlib.sha256(body).hexdigest()!='da4448017a2a66dd299da2a300db05987e253aa6e865ad7a7879a7a48906b373':
             raise RuntimeError('DexKit public AAR identity mismatch')
         with zipfile.ZipFile(io.BytesIO(body)) as archive:dexkit.write_bytes(archive.read('classes.jar'))
-    if hashlib.sha256(dexkit.read_bytes()).hexdigest()!='195979d9576ba6d68a1c60bdd3e38cd3aed068d4e0c5c6c99caa50bc25fcb9f1':
+    if hashlib.sha256(dexkit.read_bytes()).hexdigest()!='34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5':
         raise RuntimeError('DexKit classes JAR identity mismatch')
     stage=out/'sources';classes=out/'classes';classes.mkdir();identities={};sources=[]
     for relative in PRODUCTION:
@@ -395,6 +400,27 @@ public final class WaexPreferenceManager {
  public static final String TARGET_SEEDED_KEY="target_seeded";
  private WaexPreferenceManager(){}
 }''',
+        'com/waenhancer/xposed/core/privacy/PrivacyPrefs.java':'''package com.waenhancer.xposed.core.privacy;
+public final class PrivacyPrefs {
+ public static PrivacyPrefs of(android.content.Context context, android.content.SharedPreferences prefs) {
+  throw new AssertionError("Privacy operations are outside the preserved dispatch fixture");
+ }
+}''',
+        'com/waenhancer/licensing/features/vault/VaultMedia.java':'''package com.waenhancer.licensing.features.vault;
+import android.content.*;
+import android.os.Bundle;
+import android.database.sqlite.SQLiteDatabase;
+public final class VaultMedia {
+ public static final class Pending {
+  public void attach(Bundle b){throw new AssertionError();}
+  public boolean confirmed(Bundle b){throw new AssertionError();}
+  public void close(){throw new AssertionError();}
+ }
+ public static Pending capture(Context c, SharedPreferences p, SQLiteDatabase db, long row, int type){return null;}
+ public static boolean receive(Context c,SharedPreferences p,String target,Bundle b,Bundle result){throw new AssertionError();}
+ public static void publish(Context c,java.util.Map<String,Object> values){throw new AssertionError();}
+ public static Object filter(Context c,String key,Object value){return value;}
+}''',
         'com/waenhancer/licensing/LicenseManager.java':'package com.waenhancer.licensing;public class LicenseManager{public static String getProStatus(android.content.Context c){throw new AssertionError("License endpoint is outside fixture");}}',
         'com/waenhancer/update/UpdateCheckCoordinator.java':'package com.waenhancer.update;public class UpdateCheckCoordinator{public static final String TRIGGER_WHATSAPP="unused";public static void request(android.content.Context c,String s,boolean b){throw new AssertionError("Update endpoint is outside fixture");}}',
     }
@@ -411,7 +437,7 @@ public final class WaexPreferenceManager {
     if not android.is_file():raise RuntimeError('Pinned Android compilation API missing')
     cp=os.pathsep.join(map(str,[classes,*sorted(deps.glob('*.jar')),dexkit,stdlib]))
     prod_cp=os.pathsep.join(map(str,[classes,android,dexkit,stdlib]))
-    lifecycle_names={'HookRegistrar.java','ViewHookDispatcher.java'}
+    lifecycle_names={'HookRegistrar.java','ViewHookDispatcher.java','WaMessage.java','WaJid.java','WaTargets.java'}
     first=[source for source in sources if source.suffix=='.java' and source.name not in lifecycle_names|{'HookProvider.java'}]+fixture_paths
     execute(['javac','--release','17','-cp',cp,'-d',classes,*first],out/'javac-production-support.log')
     execute([*compiler_command,'-jvm-target','17','-classpath',prod_cp,'-d',classes,

@@ -20,9 +20,14 @@ public final class RevokeSqliteBindingChecks {
     volatile boolean messageRevokeHooked, statusRevokeHooked;
 
     private boolean isAntiRevokeEnabled() { return messages; }
+    private boolean isAntiRevokeEnabledFor(String chatJid) { return messages; }
     private boolean isAntiRevokeStatusEnabled() { return statuses; }
     private boolean isPreserveOwnRevokeEnabled() { return own; }
     private void showDeletedMessageToast(String sender) { toasts.add(sender); }
+    private void showDeletedMessageToast(String sender, boolean isGroup) { toasts.add(sender); }
+    private void showDeletedStatusToast(String sender) { toasts.add(sender); }
+    private boolean isGroupJid(String jid) { return jid != null && jid.endsWith("@g.us"); }
+    private boolean isGroupInsert(SQLiteDatabase db, ContentValues values) { return false; }
     private void dispatchRealtimeRevokeUI(String key, long timestamp) { realtime.add(key); }
     private String resolveSenderJid(SQLiteDatabase db, ContentValues values) { return "sender-fixture"; }
     private String resolveJidRowId(SQLiteDatabase db, long id) { return "sender-fixture"; }

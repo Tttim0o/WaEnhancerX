@@ -129,6 +129,7 @@
 -keepclassmembers class com.waenhancer.xposed.core.components.WaexBottomSheet {
     <init>(android.content.Context);
     public *** asBottomSheet();
+    public *** setPositiveValidator(java.util.function.BooleanSupplier);
     public *** setTitle(java.lang.CharSequence);
     public *** setMessage(java.lang.CharSequence);
     public *** setView(android.view.View);

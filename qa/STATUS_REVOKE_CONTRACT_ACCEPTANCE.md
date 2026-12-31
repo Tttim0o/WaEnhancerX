@@ -55,11 +55,28 @@ constant by name. It never assumes ordinal zero, an obfuscated field name, a
 null result, or an arbitrary enum value. The fixture reorders the enum to prove
 that ordinal selection cannot accidentally pass.
 
+## WhatsApp 2.27.2.2 compatibility
+
+Static inspection of the emulator APK identified two classes with a String ID,
+a boolean and a sender label. Requiring the sender and remote chat labels
+excludes the ordinary message key whose label describes a sender row ID.
+The status manager now uses different diagnostics and supplies a poster
+identity as its first argument.
+
+| Method shape | Target argument | Incoming flag |
+| --- | --- | --- |
+| Legacy instance method | 2 | 3 |
+| Instance method with poster | 3 | 5 |
+| Static method with explicit manager | 3 | 6 |
+
+Argument positions start at one. The five-argument method delegates to the
+seven-argument implementation. When both match the same manager, poster type
+and result enum, WAEX hooks only the implementation. Its final boolean controls
+additional processing. Local deletions can set that flag while incoming is false.
+
 ## Scope of the implementation
 
-`StatusHookContract` accepts a unique concrete instance method with exactly
-`(StatusKey, StatusKey, boolean)` parameters and the verified result enum. The
-key type must have unique String ID and primitive boolean ownership fields.
+The key type must have unique String ID and primitive boolean ownership fields.
 The hook reads the second key directly through those fields. Nested message-key
 heuristics and field iteration order do not decide status identity or ownership.
 
@@ -92,12 +109,12 @@ python3 qa/test_preserved_own_revoke.py
 python3 qa/test_hook_return_types.py
 ```
 
-The new required source-QA suite performs:
+The status hook suite covers the following checks.
 
-- 53 compiled checks of the production reflection/argument/result policy,
+- 55 compiled checks of the production reflection/argument/result policy,
   including ambiguous fields, overloads, cached-shape eligibility, genuine
   compiler-generated bridge methods and reordered enum constants.
-- 31 checks compiling the verbatim production initialization and status-hook
+- 50 checks compiling the verbatim production initialization and status-hook
   methods against explicit DexKit, Xposed, persistence, key-extraction and UI
   doubles. They exercise target persistence, a real enum dereference and distinct
   caller result branches, local/self/disabled fallthrough, ambiguous discovery,

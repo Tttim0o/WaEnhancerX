@@ -16,7 +16,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.PointF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -62,7 +61,6 @@ import okhttp3.Request
 import okhttp3.Call
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.lang.reflect.InvocationTargetException
@@ -103,7 +101,6 @@ class MediaPreviewHook(
         var dialog: Dialog? = null
         var videoView: VideoView? = null
         var mediaPlayer: MediaPlayer? = null
-        var speed = 1.0f
         var lastProgressPostAt = 0L
         var progressTask: Runnable? = null
         var latestProgress = 0
@@ -786,17 +783,11 @@ class MediaPreviewHook(
             }
             session.lastProgressPostAt = 0L
 
-            val client = OkHttpClient.Builder()
-                .addInterceptor { chain ->
-                    chain.proceed(
-                        chain.request().newBuilder()
-                            .addHeader("User-Agent", "Chrome/117.0.5938.150")
-                            .build()
-                    )
-                }
+            val client = OkHttpClient.Builder().build()
+            val request = Request.Builder()
+                .url(url)
+                .addHeader("User-Agent", "Chrome/117.0.5938.150")
                 .build()
-
-            val request = Request.Builder().url(url).build()
             val call = client.newCall(request)
             activeCall = call
             synchronized(session) {
@@ -815,12 +806,34 @@ class MediaPreviewHook(
                 var contentLength = response.body!!.contentLength()
                 if (contentLength <= 0L) contentLength = expectedSize
 
-                val inputStream = response.body!!.byteStream()
-
-                if (isNewsletter) {
-                    downloadWithProgress(session, inputStream, contentLength, progressBar, progressText, file)
-                } else {
-                    downloadAndDecryptWithProgress(session, inputStream, contentLength, mediaKey, mimeType, progressBar, progressText, file)
+                response.body!!.byteStream().use { source ->
+                    fun transfer(output: java.io.OutputStream) {
+                        val chunk = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var received = 0L
+                        while (true) {
+                            checkCurrent(session)
+                            val n = source.read(chunk)
+                            if (n < 0) break
+                            checkCurrent(session)
+                            output.write(chunk, 0, n)
+                            received += n
+                            if (contentLength <= 0) continue
+                            val percent = (100.0 * received / contentLength).toInt().coerceIn(0, 100)
+                            val label = formatSize(received) + " / " + formatSize(contentLength)
+                            postDownloadProgress(session, progressBar, progressText, percent, label)
+                        }
+                    }
+                    if (isNewsletter) {
+                        file.outputStream().use(::transfer)
+                    } else {
+                        val payload = ByteArrayOutputStream()
+                        transfer(payload)
+                        checkCurrent(session)
+                        postPreview(session) { progressText.text = "Decrypting..." }
+                        val decoded = decryptMedia(payload.toByteArray(), mediaKey, mimeType)
+                        checkCurrent(session)
+                        file.writeBytes(decoded)
+                    }
                 }
 
                 checkCurrent(session)
@@ -844,67 +857,6 @@ class MediaPreviewHook(
             // Cancellation may race file creation/opening. The worker owns this
             // final cleanup even when the dialog already removed the pathname.
             if (!isCurrent(session)) ownedFile?.delete()
-        }
-    }
-
-    private fun downloadWithProgress(
-        session: PreviewSession,
-        inputStream: InputStream, contentLength: Long,
-        progressBar: ProgressBar, progressText: TextView, file: File
-    ) {
-        checkCurrent(session)
-        FileOutputStream(file).use { fos ->
-            val buffer = ByteArray(8192)
-            var totalBytesRead = 0L
-            var bytesRead: Int
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                checkCurrent(session)
-                fos.write(buffer, 0, bytesRead)
-                totalBytesRead += bytesRead
-                if (contentLength > 0) {
-                    val progress = ((totalBytesRead * 100) / contentLength).toInt()
-                    val sizeInfo = "${formatSize(totalBytesRead)} / ${formatSize(contentLength)}"
-                    postDownloadProgress(session, progressBar, progressText, progress, sizeInfo)
-                }
-            }
-        }
-        inputStream.close()
-    }
-
-    private fun downloadAndDecryptWithProgress(
-        session: PreviewSession,
-        inputStream: InputStream, contentLength: Long,
-        mediaKey: String?, mimeType: String,
-        progressBar: ProgressBar, progressText: TextView, file: File
-    ) {
-        checkCurrent(session)
-        val encryptedData = ByteArrayOutputStream().use { baos ->
-            val buffer = ByteArray(8192)
-            var totalBytesRead = 0L
-            var bytesRead: Int
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                checkCurrent(session)
-                baos.write(buffer, 0, bytesRead)
-                totalBytesRead += bytesRead
-                if (contentLength > 0) {
-                    val progress = ((totalBytesRead * 100) / contentLength).toInt()
-                    val sizeInfo = "${formatSize(totalBytesRead)} / ${formatSize(contentLength)}"
-                    postDownloadProgress(session, progressBar, progressText, progress, sizeInfo)
-                }
-            }
-            baos.toByteArray()
-        }
-        inputStream.close()
-
-        checkCurrent(session)
-        postPreview(session) { progressText.text = "Decrypting..." }
-
-        val decryptedData = decryptMedia(encryptedData, mediaKey, mimeType)
-            ?: throw Exception("Decryption failed")
-
-        checkCurrent(session)
-        FileOutputStream(file).use { fos ->
-            fos.write(decryptedData)
         }
     }
 
@@ -959,16 +911,12 @@ class MediaPreviewHook(
 
     private fun displayImage(context: Context, container: FrameLayout, bitmap: Bitmap) {
         try {
-            val imageView = ZoomableImageView(context).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                setImageBitmap(bitmap)
-            }
-            container.addView(imageView)
+            val preview = ZoomableImageView(context)
+            preview.setImageBitmap(bitmap)
+            container.addView(preview, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         } catch (e: Exception) {
-            Toast.makeText(context, UiText.get(R.string.waex_ui_error_displaying_image_1_s, "Error displaying image: %1\$s", e.message), Toast.LENGTH_SHORT).show()
+            val text = UiText.get(R.string.waex_ui_error_displaying_image_1_s, "Error displaying image: %1\$s", e.message)
+            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -994,276 +942,161 @@ class MediaPreviewHook(
 
     private fun displayVideo(session: PreviewSession, context: Context, container: FrameLayout, file: File) {
         try {
-            val videoContainer = RelativeLayout(context).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
-            }
-
-            val videoView = VideoView(context).apply {
-                this.id = View.generateViewId()
-                layoutParams = RelativeLayout.LayoutParams(
-                    RelativeLayout.LayoutParams.MATCH_PARENT,
-                    RelativeLayout.LayoutParams.MATCH_PARENT
-                ).apply {
-                    addRule(RelativeLayout.CENTER_IN_PARENT)
-                }
-            }
-            session.videoView = videoView
-
-            val controls = createVideoControls(session, context, videoView)
-            videoContainer.addView(videoView)
-            videoContainer.addView(controls)
-            container.addView(videoContainer)
-
-            videoView.setVideoURI(Uri.fromFile(file))
-            videoView.setOnPreparedListener { mp ->
-                if (!isCurrent(session)) {
-                    runCatching { videoView.stopPlayback() }
-                    return@setOnPreparedListener
-                }
-                session.mediaPlayer = mp
-                mp.isLooping = false
-                val isMuted = prefs.getBoolean("video_preview_muted", false)
-                mp.setVolume(if (isMuted) 0f else 1f, if (isMuted) 0f else 1f)
-                videoView.start()
-                updateVideoDuration(controls, mp.duration)
-            }
-
-            videoView.setOnCompletionListener {
-                if (!isCurrent(session)) return@setOnCompletionListener
-                videoView.seekTo(0)
-                updatePlayPauseButton(controls, false)
-            }
-
-            videoView.setOnErrorListener { _, _, _ ->
+            val screen = VideoView(context)
+            session.videoView = screen
+            val panel = PlaybackPanel(session, screen)
+            container.addView(screen, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            container.addView(panel.root, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+            screen.setOnPreparedListener { player ->
                 if (isCurrent(session)) {
-                    Toast.makeText(context, UiText.get(R.string.waex_ui_error_playing_video, "Error playing video"), Toast.LENGTH_SHORT).show()
+                    session.mediaPlayer = player
+                    panel.ready(player)
+                } else runCatching { screen.stopPlayback() }
+            }
+            screen.setOnCompletionListener { if (isCurrent(session)) panel.rewind() }
+            screen.setOnErrorListener { _, _, _ ->
+                if (isCurrent(session)) {
+                    val text = UiText.get(R.string.waex_ui_error_playing_video, "Error playing video")
+                    Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
                 }
                 true
             }
+            screen.setVideoURI(Uri.fromFile(file))
         } catch (e: Exception) {
-            Toast.makeText(context, UiText.get(R.string.waex_ui_error_displaying_video_1_s, "Error displaying video: %1\$s", e.message), Toast.LENGTH_SHORT).show()
+            val text = UiText.get(R.string.waex_ui_error_displaying_video_1_s, "Error displaying video: %1\$s", e.message)
+            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun createVideoControls(session: PreviewSession, context: Context, videoView: VideoView): LinearLayout {
-        session.speed = 1.0f
-        val controls = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = RelativeLayout.LayoutParams(
-                RelativeLayout.LayoutParams.MATCH_PARENT,
-                RelativeLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
-            }
-            setBackgroundColor(Color.parseColor("#99000000"))
-            setPadding(
-                dipToPixels(context, 16f),
-                dipToPixels(context, 8f),
-                dipToPixels(context, 16f),
-                dipToPixels(context, 16f)
-            )
+    /** View references belong to one preview. No child indexes or tag-based state. */
+    private inner class PlaybackPanel(val owner: PreviewSession, val screen: VideoView) : Runnable {
+        private val ctx = screen.context
+        private val timeline = SeekBar(ctx)
+        private val button = icon()
+        private val sound = icon()
+        private val clock = label()
+        private val rate = label()
+        private var dragging = false
+        private var muted = prefs.getBoolean("video_preview_muted", false)
+        private val rates = floatArrayOf(1f, 1.5f, 2f, .5f)
+        private var rateIndex = 0
+        private val side = dipToPixels(ctx, 48f)
+        val root = LinearLayout(ctx)
+
+        private fun icon() = ImageButton(ctx).also {
+            it.setBackgroundColor(Color.TRANSPARENT)
+            it.setColorFilter(Color.WHITE)
         }
 
-        val seekBar = SeekBar(context).apply {
-            this.id = View.generateViewId()
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            max = 100
-            progress = 0
-        }
-        controls.addView(seekBar)
-
-        val buttonsContainer = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dipToPixels(context, 8f)
-            }
+        private fun label() = TextView(ctx).also {
+            it.gravity = Gravity.CENTER
+            it.setTextColor(Color.WHITE)
+            it.textSize = 12f
         }
 
-        val playPauseBtn = ImageButton(context).apply {
-            this.id = View.generateViewId()
-            layoutParams = LinearLayout.LayoutParams(dipToPixels(context, 48f), dipToPixels(context, 48f))
-            setBackgroundColor(Color.TRANSPARENT)
-            setColorFilter(Color.WHITE)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setImageResource(AndroidR.drawable.ic_media_pause)
-            tag = "playing"
-        }
-        buttonsContainer.addView(playPauseBtn)
-
-        val currentTime = TextView(context).apply {
-            this.id = View.generateViewId()
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                leftMargin = dipToPixels(context, 8f)
-            }
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            text = "00:00"
-        }
-        buttonsContainer.addView(currentTime)
-
-        val separator = TextView(context).apply {
-            text = " / "
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        }
-        buttonsContainer.addView(separator)
-
-        val totalTime = TextView(context).apply {
-            this.id = View.generateViewId()
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            text = "00:00"
-        }
-        buttonsContainer.addView(totalTime)
-
-        val speedBtn = TextView(context).apply {
-            text = "1.0x"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            gravity = Gravity.CENTER
-            setPadding(dipToPixels(context, 8f), dipToPixels(context, 4f), dipToPixels(context, 8f), dipToPixels(context, 4f))
-            background = GradientDrawable().apply {
-                cornerRadius = dipToPixels(context, 12f).toFloat()
-                setColor(0x66000000)
-            }
-            layoutParams = LinearLayout.LayoutParams(dipToPixels(context, 44f), dipToPixels(context, 24f)).apply {
-                leftMargin = dipToPixels(context, 16f)
-            }
-        }
-
-        speedBtn.setOnClickListener {
-            if (!isCurrent(session)) return@setOnClickListener
-            session.speed = when (session.speed) {
-                1.0f -> 1.5f
-                1.5f -> 2.0f
-                2.0f -> 0.5f
-                else -> 1.0f
-            }
-            speedBtn.text = "${session.speed}x"
-            session.mediaPlayer?.let { mp ->
-                try {
-                    val wasPlaying = mp.isPlaying
-                    mp.playbackParams = mp.playbackParams.setSpeed(session.speed)
-                    if (!wasPlaying) {
-                        mp.pause()
-                        updatePlayPauseButton(controls, false)
-                    } else {
-                        updatePlayPauseButton(controls, true)
-                    }
-                } catch (ignored: Exception) { HookErrors.swallowed("MediaPreviewHook", ignored) }
-            }
-        }
-        buttonsContainer.addView(speedBtn)
-
-        val muteBtn = ImageButton(context).apply {
-            this.id = View.generateViewId()
-            layoutParams = LinearLayout.LayoutParams(dipToPixels(context, 40f), dipToPixels(context, 40f)).apply {
-                leftMargin = dipToPixels(context, 8f)
-            }
-            setBackgroundColor(Color.TRANSPARENT)
-            setColorFilter(Color.WHITE)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val isMuted = prefs.getBoolean("video_preview_muted", false)
-            setImageResource(if (isMuted) AndroidR.drawable.ic_lock_silent_mode else AndroidR.drawable.ic_lock_silent_mode_off)
-            tag = if (isMuted) "muted" else "unmuted"
-        }
-
-        muteBtn.setOnClickListener {
-            if (!isCurrent(session)) return@setOnClickListener
-            val currentMuted = "muted" == muteBtn.tag
-            val newMuted = !currentMuted
-            muteBtn.setImageResource(if (newMuted) AndroidR.drawable.ic_lock_silent_mode else AndroidR.drawable.ic_lock_silent_mode_off)
-            muteBtn.tag = if (newMuted) "muted" else "unmuted"
-            prefs.edit().putBoolean("video_preview_muted", newMuted).apply()
-            session.mediaPlayer?.let { mp ->
-                try {
-                    mp.setVolume(if (newMuted) 0f else 1f, if (newMuted) 0f else 1f)
-                } catch (ignored: Exception) { HookErrors.swallowed("MediaPreviewHook", ignored) }
-            }
-        }
-        buttonsContainer.addView(muteBtn)
-        controls.addView(buttonsContainer)
-
-        playPauseBtn.setOnClickListener {
-            if (!isCurrent(session)) return@setOnClickListener
-            if (videoView.isPlaying) {
-                videoView.pause()
-                playPauseBtn.setImageResource(AndroidR.drawable.ic_media_play)
-                playPauseBtn.tag = "paused"
-            } else {
-                videoView.start()
-                playPauseBtn.setImageResource(AndroidR.drawable.ic_media_pause)
-                playPauseBtn.tag = "playing"
-            }
-        }
-
-        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
-                if (isCurrent(session) && fromUser && videoView.duration > 0) {
-                    val newPosition = (progress * videoView.duration) / 100
-                    videoView.seekTo(newPosition)
+        init {
+            root.orientation = LinearLayout.VERTICAL
+            root.setBackgroundColor(0x99000000.toInt())
+            root.setPadding(side / 4, side / 6, side / 4, side / 4)
+            root.addView(timeline, -1, -2)
+            val actions = LinearLayout(ctx)
+            actions.gravity = Gravity.CENTER_VERTICAL
+            actions.addView(button, side, side)
+            actions.addView(clock, LinearLayout.LayoutParams(0, side, 1f))
+            actions.addView(rate, side, side)
+            actions.addView(sound, side, side)
+            root.addView(actions, -1, side)
+            rate.text = "1.0x"
+            timeline.isEnabled = false
+            render(false, 0)
+            button.setOnClickListener {
+                if (isCurrent(owner) && owner.mediaPlayer != null) {
+                    val play = !screen.isPlaying
+                    if (play) screen.start() else screen.pause()
+                    render(play, screen.currentPosition)
                 }
             }
-
-            override fun onStartTrackingTouch(sb: SeekBar) {}
-            override fun onStopTrackingTouch(sb: SeekBar) {}
-        })
-
-        val updateRunnable = object : Runnable {
-            override fun run() {
-                if (!isCurrent(session) || session.dialog?.isShowing != true) return
-                if (videoView.isPlaying && videoView.duration > 0) {
-                    val progress = (videoView.currentPosition * 100) / videoView.duration
-                    seekBar.progress = progress
-                    currentTime.text = formatTime(videoView.currentPosition)
+            sound.setOnClickListener {
+                if (isCurrent(owner)) {
+                    muted = !muted
+                    prefs.edit().putBoolean("video_preview_muted", muted).apply()
+                    syncVolume()
                 }
-                mainHandler.postAtTime(this, session, SystemClock.uptimeMillis() + 500L)
+            }
+            syncVolume()
+            rate.setOnClickListener {
+                val player = owner.mediaPlayer ?: return@setOnClickListener
+                if (!isCurrent(owner)) return@setOnClickListener
+                runCatching {
+                    val next = (rateIndex + 1) % rates.size
+                    val paused = !player.isPlaying
+                    player.playbackParams = player.playbackParams.setSpeed(rates[next])
+                    if (paused) screen.pause()
+                    rateIndex = next
+                    rate.text = "${rates[next]}x"
+                }.onFailure { HookErrors.swallowed("MediaPreviewHook", it) }
+            }
+            timeline.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(bar: SeekBar) { dragging = true }
+                override fun onStopTrackingTouch(bar: SeekBar) {
+                    dragging = false
+                    if (isCurrent(owner)) screen.seekTo(bar.progress)
+                }
+                override fun onProgressChanged(bar: SeekBar, ms: Int, user: Boolean) {
+                    if (!user || !isCurrent(owner)) return
+                    showTime(ms)
+                    if (!dragging) screen.seekTo(ms)
+                }
+            })
+        }
+
+        private fun syncVolume() {
+            sound.setImageResource(if (muted) AndroidR.drawable.ic_lock_silent_mode else AndroidR.drawable.ic_lock_silent_mode_off)
+            val volume = if (muted) 0f else 1f
+            runCatching { owner.mediaPlayer?.setVolume(volume, volume) }
+                .onFailure { HookErrors.swallowed("MediaPreviewHook", it) }
+        }
+
+        fun ready(player: MediaPlayer) {
+            player.isLooping = false
+            timeline.max = player.duration.coerceAtLeast(0)
+            timeline.isEnabled = timeline.max > 0
+            syncVolume()
+            screen.start()
+            mainHandler.removeCallbacks(this)
+            run()
+        }
+
+        fun rewind() {
+            screen.seekTo(0)
+            render(false, 0)
+        }
+
+        private fun showTime(position: Int) {
+            fun stamp(ms: Int) = android.text.format.DateUtils.formatElapsedTime(ms.coerceAtLeast(0) / 1000L)
+            clock.text = stamp(position) + " / " + stamp(timeline.max)
+        }
+
+        private fun render(playing: Boolean, position: Int) {
+            button.setImageResource(if (playing) AndroidR.drawable.ic_media_pause else AndroidR.drawable.ic_media_play)
+            if (!dragging) {
+                timeline.progress = position
+                showTime(position)
             }
         }
-        mainHandler.postAtTime(updateRunnable, session, SystemClock.uptimeMillis())
 
-        return controls
-    }
-
-    private fun updatePlayPauseButton(controls: LinearLayout, isPlaying: Boolean) {
-        val buttonsContainer = controls.getChildAt(1) as LinearLayout
-        val playPauseBtn = buttonsContainer.getChildAt(0) as ImageButton
-        playPauseBtn.setImageResource(if (isPlaying) AndroidR.drawable.ic_media_pause else AndroidR.drawable.ic_media_play)
-        playPauseBtn.tag = if (isPlaying) "playing" else "paused"
-    }
-
-    private fun updateVideoDuration(controls: LinearLayout, duration: Int) {
-        val buttonsContainer = controls.getChildAt(1) as LinearLayout
-        val totalTime = buttonsContainer.getChildAt(3) as TextView
-        totalTime.text = formatTime(duration)
-    }
-
-    private fun formatTime(milliseconds: Int): String {
-        var seconds = milliseconds / 1000
-        val minutes = seconds / 60
-        seconds %= 60
-        return String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
+        override fun run() {
+            if (!isCurrent(owner) || owner.dialog?.isShowing != true) return
+            render(screen.isPlaying, screen.currentPosition)
+            mainHandler.postAtTime(this, owner, SystemClock.uptimeMillis() + 500)
+        }
     }
 
     private fun formatSize(bytes: Long): String {
         if (bytes < 1024) return "$bytes B"
-        if (bytes < 1024 * 1024) {
-            return String.format(Locale.getDefault(), "%.1f KB", bytes / 1024.0)
-        }
-        return String.format(Locale.getDefault(), "%.1f MB", bytes / (1024.0 * 1024.0))
+        val unit = if (bytes < 1048576) 1024 else 1048576
+        val suffix = if (unit == 1024) "KB" else "MB"
+        return "%.1f %s".format(Locale.getDefault(), bytes.toDouble() / unit, suffix)
     }
 
     private fun handleError(e: Throwable, session: PreviewSession, context: Context) {
@@ -1326,29 +1159,26 @@ class MediaPreviewHook(
         // Keep the bounded executor alive for later previews in this process.
     }
 
-    private fun decryptMedia(encryptedData: ByteArray, mediaKey: String?, mimeType: String): ByteArray? {
-        val normalizedKey = normalizeMediaKey(mediaKey)
-        if (normalizedKey == null) {
-            XposedBridge.log("[WAEX][MediaPreview] Invalid media key length=${mediaKey?.length ?: 0}")
-            throw IllegalArgumentException("Invalid media key.")
+    private fun decryptMedia(encryptedData: ByteArray, mediaKey: String?, mimeType: String): ByteArray {
+        val encoded = requireNotNull(normalizeMediaKey(mediaKey)) { "Invalid media key." }
+        val key = ByteArray(32) { index -> encoded.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+        val label = when (mimeType.substringBefore('/')) {
+            "image" -> "WhatsApp Image Keys".toByteArray(Charsets.UTF_8)
+            "audio" -> "WhatsApp Audio Keys".toByteArray(Charsets.UTF_8)
+            "video" -> "WhatsApp Video Keys".toByteArray(Charsets.UTF_8)
+            else -> "WhatsApp Document Keys".toByteArray(Charsets.UTF_8)
         }
-
-        val keyBytes = ByteArray(32)
-        for (i in 0 until 64 step 2) {
-            keyBytes[i / 2] = ((Character.digit(normalizedKey[i], 16) shl 4) +
-                Character.digit(normalizedKey[i + 1], 16)).toByte()
+        val material = HKDFv3().deriveSecrets(key, info = label, outputLength = 112)
+        return try {
+            val decoder = Cipher.getInstance("AES/CBC/PKCS5Padding")
+            val secret = SecretKeySpec(material, 16, 32, "AES")
+            decoder.init(Cipher.DECRYPT_MODE, secret, IvParameterSpec(material, 0, 16))
+            // The transport appends a ten-byte trailer after the ciphertext.
+            decoder.doFinal(encryptedData, 0, encryptedData.size - 10)
+        } finally {
+            material.fill(0)
+            key.fill(0)
         }
-
-        val typeKey = MEDIA_KEYS[mimeType] ?: (MEDIA_KEYS[mimeType.substringBefore("/")] ?: MEDIA_KEYS["document"]!!)
-        val derivedKey = HKDFv3().deriveSecrets(keyBytes, ByteArray(32), typeKey, 112)
-        val iv = derivedKey.copyOfRange(0, 16)
-        val aesKey = derivedKey.copyOfRange(16, 48)
-
-        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), IvParameterSpec(iv))
-
-        val dataLength = encryptedData.size - 10
-        return cipher.doFinal(encryptedData, 0, dataLength)
     }
 
     private fun resolveFMessageFromKeyTag(tag: Any?): Any? {
@@ -1640,20 +1470,6 @@ class MediaPreviewHook(
             "control_frame", "control_frame_view", "mms_control_frame_new", "mms_control_frame"
         )
 
-        private val MEDIA_KEYS = hashMapOf(
-            "image" to "WhatsApp Image Keys".toByteArray(Charsets.UTF_8),
-            "video" to "WhatsApp Video Keys".toByteArray(Charsets.UTF_8),
-            "audio" to "WhatsApp Audio Keys".toByteArray(Charsets.UTF_8),
-            "document" to "WhatsApp Document Keys".toByteArray(Charsets.UTF_8),
-            "image/webp" to "WhatsApp Image Keys".toByteArray(Charsets.UTF_8),
-            "image/jpeg" to "WhatsApp Image Keys".toByteArray(Charsets.UTF_8),
-            "image/png" to "WhatsApp Image Keys".toByteArray(Charsets.UTF_8),
-            "video/mp4" to "WhatsApp Video Keys".toByteArray(Charsets.UTF_8),
-            "audio/aac" to "WhatsApp Audio Keys".toByteArray(Charsets.UTF_8),
-            "audio/ogg" to "WhatsApp Audio Keys".toByteArray(Charsets.UTF_8),
-            "audio/wav" to "WhatsApp Audio Keys".toByteArray(Charsets.UTF_8)
-        )
-
         private val mainHandler = Handler(Looper.getMainLooper())
         @Volatile
         private var previewExecutor: ThreadPoolExecutor = createPreviewExecutor()
@@ -1677,197 +1493,74 @@ class MediaPreviewHook(
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
+    /** Store the zoom relative to fit-center, so panning never exposes an empty edge. */
     private class ZoomableImageView(context: Context) : ImageView(context) {
-        private val matrixInstance = Matrix()
-        private val savedMatrix = Matrix()
+        private var zoom = 1f
+        private var dx = 0f
+        private var dy = 0f
+        private val transform = Matrix()
 
-        private var mode = NONE
-        private val lastTouch = PointF()
-        private var oldDist = 1f
-        private val midPoint = PointF()
-        private var minScale = 0.5f
-        private var maxScale = 10f
-        private var baseScale = 1f
-        private var isDoubleTapZoomed = false
-        private var lastTapTime = 0L
+        private fun place(factor: Float, focusX: Float, focusY: Float) {
+            val image = drawable ?: return
+            if (width <= 0 || height <= 0 || image.intrinsicWidth <= 0 || image.intrinsicHeight <= 0) return
+            val fit = minOf(width.toFloat() / image.intrinsicWidth, height.toFloat() / image.intrinsicHeight)
+            val next = (zoom * factor).coerceIn(.5f, maxOf(2.5f, 10f / fit))
+            val ratio = next / zoom
+            val scale = fit * next
+            fun axis(center: Float, extent: Float, pan: Float, pivot: Float): Float {
+                val limit = (extent / 2 - center).coerceAtLeast(0f)
+                return (ratio * pan + (1 - ratio) * (pivot - center)).coerceIn(-limit, limit)
+            }
+            val w = scale * image.intrinsicWidth
+            val h = scale * image.intrinsicHeight
+            dx = axis(width / 2f, w, dx, focusX)
+            dy = axis(height / 2f, h, dy, focusY)
+            zoom = next
+            transform.setScale(scale, scale)
+            transform.postTranslate((width - w) / 2 + dx, (height - h) / 2 + dy)
+            imageMatrix = transform
+        }
 
-        init {
-            scaleType = ScaleType.MATRIX
-            setOnTouchListener { _, event ->
-                val action = event.action and MotionEvent.ACTION_MASK
-                val pointerCount = event.pointerCount
-
-                if (pointerCount > 1 && parent != null) {
-                    parent.requestDisallowInterceptTouchEvent(true)
+        private val pinch = android.view.ScaleGestureDetector(context,
+            object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                    place(detector.scaleFactor, detector.focusX, detector.focusY)
+                    return true
                 }
+            }).apply { isQuickScaleEnabled = false }
 
-                when (action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        savedMatrix.set(matrixInstance)
-                        lastTouch.set(event.x, event.y)
-                        mode = DRAG
-
-                        val currentTime = System.currentTimeMillis()
-                        if (currentTime - lastTapTime < DOUBLE_TAP_TIMEOUT) {
-                            handleDoubleTap(event.x, event.y)
-                            lastTapTime = 0
-                            return@setOnTouchListener true
-                        } else {
-                            lastTapTime = currentTime
-                        }
-                    }
-
-                    MotionEvent.ACTION_POINTER_DOWN -> {
-                        oldDist = spacing(event)
-                        if (oldDist > 10f) {
-                            savedMatrix.set(matrixInstance)
-                            midPoint(midPoint, event)
-                            mode = ZOOM
-                        }
-                    }
-
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                        mode = NONE
-                    }
-
-                    MotionEvent.ACTION_MOVE -> {
-                        if (mode == DRAG) {
-                            matrixInstance.set(savedMatrix)
-                            val dx = event.x - lastTouch.x
-                            val dy = event.y - lastTouch.y
-
-                            val currentScale = getCurrentScale()
-                            if (currentScale > baseScale) {
-                                matrixInstance.postTranslate(dx, dy)
-                                constrainTranslation()
-                            }
-                        } else if (mode == ZOOM && pointerCount > 1) {
-                            val newDist = spacing(event)
-                            if (newDist > 10f) {
-                                matrixInstance.set(savedMatrix)
-                                val scale = newDist / oldDist
-                                val currentScale = getCurrentScale()
-                                val targetScale = currentScale * scale
-
-                                if (targetScale in minScale..maxScale) {
-                                    matrixInstance.postScale(scale, scale, midPoint.x, midPoint.y)
-                                    constrainTranslation()
-                                }
-                            }
-                        }
-                    }
+        private val gestures = android.view.GestureDetector(context,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent) = true
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    place((if (zoom > 1f) 1f else 2.5f) / zoom, e.x, e.y)
+                    return true
                 }
+                override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                    if (pinch.isInProgress || zoom <= 1f) return false
+                    dx -= distanceX
+                    dy -= distanceY
+                    place(1f, 0f, 0f)
+                    return true
+                }
+            })
 
-                imageMatrix = matrixInstance
-                true
-            }
+        init { scaleType = ScaleType.MATRIX }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.pointerCount > 1) parent?.requestDisallowInterceptTouchEvent(true)
+            pinch.onTouchEvent(event)
+            gestures.onTouchEvent(event)
+            return true
         }
 
-        private fun getCurrentScale(): Float {
-            val values = FloatArray(9)
-            matrixInstance.getValues(values)
-            return values[Matrix.MSCALE_X]
-        }
-
-        private fun handleDoubleTap(x: Float, y: Float) {
-            if (isDoubleTapZoomed) {
-                resetScale()
-                isDoubleTapZoomed = false
-            } else {
-                matrixInstance.postScale(2.5f, 2.5f, x, y)
-                constrainTranslation()
-                isDoubleTapZoomed = true
-            }
-        }
-
-        private fun resetScale() {
-            matrixInstance.reset()
-            val d = drawable ?: return
-            val viewWidth = width.toFloat()
-            val viewHeight = height.toFloat()
-            val drawableWidth = d.intrinsicWidth.toFloat()
-            val drawableHeight = d.intrinsicHeight.toFloat()
-
-            if (drawableWidth > 0 && drawableHeight > 0) {
-                val scaleX = viewWidth / drawableWidth
-                val scaleY = viewHeight / drawableHeight
-                baseScale = minOf(scaleX, scaleY)
-                minScale = baseScale * 0.5f
-
-                matrixInstance.postScale(baseScale, baseScale)
-                val reduxX = (viewWidth - drawableWidth * baseScale) / 2f
-                val reduxY = (viewHeight - drawableHeight * baseScale) / 2f
-                matrixInstance.postTranslate(reduxX, reduxY)
-            }
-        }
-
-        private fun constrainTranslation() {
-            val d = drawable ?: return
-            val values = FloatArray(9)
-            matrixInstance.getValues(values)
-            val transX = values[Matrix.MTRANS_X]
-            val transY = values[Matrix.MTRANS_Y]
-            val scaleX = values[Matrix.MSCALE_X]
-            val scaleY = values[Matrix.MSCALE_Y]
-
-            val viewWidth = width.toFloat()
-            val viewHeight = height.toFloat()
-            val drawableWidth = d.intrinsicWidth * scaleX
-            val drawableHeight = d.intrinsicHeight * scaleY
-
-            val minTransX: Float
-            val maxTransX: Float
-            if (drawableWidth <= viewWidth) {
-                minTransX = (viewWidth - drawableWidth) / 2f
-                maxTransX = minTransX
-            } else {
-                minTransX = viewWidth - drawableWidth
-                maxTransX = 0f
-            }
-
-            val minTransY: Float
-            val maxTransY: Float
-            if (drawableHeight <= viewHeight) {
-                minTransY = (viewHeight - drawableHeight) / 2f
-                maxTransY = minTransY
-            } else {
-                minTransY = viewHeight - drawableHeight
-                maxTransY = 0f
-            }
-
-            val newTransX = transX.coerceIn(minTransX, maxTransX)
-            val newTransY = transY.coerceIn(minTransY, maxTransY)
-
-            values[Matrix.MTRANS_X] = newTransX
-            values[Matrix.MTRANS_Y] = newTransY
-            matrixInstance.setValues(values)
-        }
-
-        private fun spacing(event: MotionEvent): Float {
-            val x = event.getX(0) - event.getX(1)
-            val y = event.getY(0) - event.getY(1)
-            return Math.sqrt((x * x + y * y).toDouble()).toFloat()
-        }
-
-        private fun midPoint(point: PointF, event: MotionEvent) {
-            val x = event.getX(0) + event.getX(1)
-            val y = event.getY(0) + event.getY(1)
-            point.set(x / 2, y / 2)
-        }
-
-        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
-            super.onLayout(changed, left, top, right, bottom)
-            if (changed) {
-                resetScale()
-            }
-        }
-
-        companion object {
-            private const val DOUBLE_TAP_TIMEOUT = 300L
-            private const val NONE = 0
-            private const val DRAG = 1
-            private const val ZOOM = 2
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            dx = 0f
+            dy = 0f
+            zoom = 1f
+            place(1f, 0f, 0f)
         }
     }
 }

@@ -43,6 +43,7 @@ import org.json.JSONObject
 import android.content.res.Configuration
 import com.waenhancer.utils.ContactNameResolver
 import com.waenhancer.xposed.core.wa.WaJid
+import com.waenhancer.xposed.core.privacy.PrivacyToggle
 import android.util.LruCache
 
 /**
@@ -95,6 +96,8 @@ class CustomPrivacyHook(
         }
 
         private val PARSED_RULES = LruCache<String, JSONObject>(128)
+
+        private val TRI_STATE_KEYS = setOf("HideSeen", "HideViewStatus", "HideReceipt", "HideTyping", "HideRecording", "AntiRevoke")
     }
 
     override fun hook() {
@@ -321,6 +324,24 @@ class CustomPrivacyHook(
         return itemLayout
     }
 
+    /**
+     * Live global value for a tri-state rule key, i.e. what this contact follows while no
+     * per-contact override is stored. Shown as the switch's initial position so the dialog
+     * "shows the global state" instead of always starting from a hardcoded false.
+     */
+    private fun globalDefaultFor(key: String, jid: String): Boolean {
+        return when (key) {
+            "HideSeen" -> privacy.hideReadFor(context, jid)
+            "HideViewStatus" -> privacy.isOn(PrivacyToggle.STEALTH_STATUS)
+            "HideReceipt" -> privacy.isOn(PrivacyToggle.HIDE_DELIVERY)
+            "HideTyping" -> privacy.isOn(PrivacyToggle.HIDE_TYPING)
+            "HideRecording" -> privacy.isOn(PrivacyToggle.HIDE_RECORDING)
+            "AntiRevoke" -> isEnabled("anti_revoke", false)
+            else -> false
+        }
+    }
+
+    /** BlockCall has no global equivalent to fall back to; it is only ever an explicit rule. */
     private fun showCustomPrivacyBottomSheet(activity: Activity, jid: String) {
         val isDark = (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val cleanNumber = jid.substringBefore("@").substringBefore(":")
@@ -336,10 +357,13 @@ class CustomPrivacyHook(
             Triple("BlockCall", UiText.get(R.string.waex_ui_block_incoming_calls, "Block Incoming Calls"), UiText.get(R.string.waex_ui_silently_decline_calls_from_this_conta, "Silently decline calls from this contact"))
         )
 
+        val existedBeforeEdit = mutableSetOf<String>()
         val checkStateMap = mutableMapOf<String, Boolean>()
         for (triple in rulesList) {
             val key = triple.first
-            checkStateMap[key] = existingJson.optBoolean(key, false)
+            if (existingJson.has(key)) existedBeforeEdit.add(key)
+            val fallback = if (key in TRI_STATE_KEYS) globalDefaultFor(key, jid) else false
+            checkStateMap[key] = existingJson.optBoolean(key, fallback)
         }
 
         val contentLayout = LinearLayout(activity).apply {
@@ -376,21 +400,40 @@ class CustomPrivacyHook(
                 try {
                     val updatedJson = JSONObject()
                     for ((k, v) in checkStateMap) {
-                        updatedJson.put(k, v)
+                        // A tri-state rule left at the live global value is not an override:
+                        // omit the key so this contact keeps following the global switch (and
+                        // a later global change still applies to it), matching the dialog's
+                        // own preview. BlockCall has no global fallback, so its explicit state
+                        // (or a pre-existing explicit false) is always kept.
+                        val isDefault = k in TRI_STATE_KEYS && v == globalDefaultFor(k, jid)
+                        if (!isDefault || (k == "BlockCall" && k in existedBeforeEdit)) {
+                            updatedJson.put(k, v)
+                        }
                     }
-                    // This existing dialog exposes the call choice explicitly.
-                    // Older manager saves could derive BlockCall from last-seen
-                    // settings, so the default global mode requires this marker.
-                    updatedJson.put("BlockCallConfirmed", true)
+                    val hasAnyRule = updatedJson.keys().asSequence().any { it != "BlockCallConfirmed" }
                     val displayName = extractDisplayName(activity, jid, cleanNumber)
-                    updatedJson.put("name", displayName)
 
-                    val jsonStr = updatedJson.toString()
-                    prefs.edit()
-                        .putString("${cleanNumber}_privacy", jsonStr)
-                        .putString("${jid}_privacy", jsonStr)
-                        .putString("per_contact_rules_$jid", jsonStr)
-                        .apply()
+                    if (!hasAnyRule) {
+                        // Every rule now follows the global default: nothing left to override.
+                        prefs.edit()
+                            .remove("${cleanNumber}_privacy")
+                            .remove("${jid}_privacy")
+                            .remove("per_contact_rules_$jid")
+                            .apply()
+                    } else {
+                        // This existing dialog exposes the call choice explicitly.
+                        // Older manager saves could derive BlockCall from last-seen
+                        // settings, so the default global mode requires this marker.
+                        if (updatedJson.has("BlockCall")) updatedJson.put("BlockCallConfirmed", true)
+                        updatedJson.put("name", displayName)
+
+                        val jsonStr = updatedJson.toString()
+                        prefs.edit()
+                            .putString("${cleanNumber}_privacy", jsonStr)
+                            .putString("${jid}_privacy", jsonStr)
+                            .putString("per_contact_rules_$jid", jsonStr)
+                            .apply()
+                    }
 
                     Toast.makeText(activity, UiText.get(R.string.waex_ui_custom_privacy_saved, "Custom privacy saved"), Toast.LENGTH_SHORT).show()
                 } catch (t: Throwable) {

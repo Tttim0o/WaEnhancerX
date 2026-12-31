@@ -28,6 +28,7 @@ import com.waenhancer.calls.RecordingOutputFiles;
 import com.waenhancer.core.transcription.TranscriptionRequestHandler;
 import com.waenhancer.licensing.LicenseManager;
 import com.waenhancer.licensing.ProFeatureGate;
+import com.waenhancer.licensing.features.vault.VaultMedia;
 import com.waenhancer.licensing.features.BootloaderSpooferFeature;
 import com.waenhancer.xposed.core.db.PreservedMessageStore;
 import com.waenhancer.update.UpdateCheckCoordinator;
@@ -501,6 +502,7 @@ public class HookProvider extends ContentProvider {
                     all.put(BootloaderSpooferFeature.DEFAULT_XML,
                             privatePrefs.getString(BootloaderSpooferFeature.DEFAULT_XML, ""));
                 }
+                VaultMedia.publish(context, all);
                 boolean audioToVoiceEntitled = ProFeatureGate.isEntitled(
                         context, ProFeatureGate.AUDIO_TO_VOICE_STATUS);
                 all.put(ProFeatureGate.AUDIO_TO_VOICE_STATUS_ENTITLEMENT, audioToVoiceEntitled);
@@ -549,6 +551,7 @@ public class HookProvider extends ContentProvider {
                         Object scopedValue = prefs.getAll().get(callerPackage + ":" + key);
                         if (scopedValue != null) value = scopedValue;
                     }
+                    value = VaultMedia.filter(context, key, value);
                     if (value instanceof Boolean) result.putBoolean("value", (Boolean) value);
                     else if (value instanceof String) result.putString("value", (String) value);
                     else if (value instanceof Integer) result.putInt("value", (Integer) value);
@@ -610,7 +613,12 @@ public class HookProvider extends ContentProvider {
 
                 boolean saved = PreservedMessageStore.getInstance(context)
                         .tryInsertPreservedMessage(jid, contactName, senderName, msgId, text, timestamp, fromMe, isGroup);
-                return writeResult(saved);
+                Bundle result = writeResult(saved);
+                if (extras.hasFileDescriptors() && VaultMedia.receive(context, prefs,
+                        targetPackageForCaller(context, callerUid), extras, result)) {
+                    PreservedMessageStore.getInstance(context).notifyVaultChanged();
+                }
+                return result;
             }
 
             return null;

@@ -7,9 +7,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
-import android.os.Build
 import android.os.SystemClock
 import android.view.Menu
 import android.view.MenuItem
@@ -155,97 +153,56 @@ class JumpFirstMessageHook(
     }
 
     private fun navigateToFirstMessage(activity: Activity, chatJid: String, msgInfo: FirstMessageInfo) {
-        try {
-            val navIntent = Intent(activity, activity.javaClass).apply {
-                putExtra("jid", chatJid)
-                putExtra("row_id", msgInfo.rowId)
-                putExtra("sort_id", msgInfo.sortId)
-                putExtra("start_t", SystemClock.uptimeMillis())
-                putExtra("mat_entry_point", 64)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            }
-
-            activity.startActivity(navIntent)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                activity.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
-            } else {
-                @Suppress("DEPRECATION")
-                activity.overridePendingTransition(0, 0)
-            }
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG Navigation failure: ${t.message}")
-        }
+        val target = Intent().setComponent(activity.componentName)
+        target.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NEW_TASK
+        target.putExtras(android.os.Bundle().apply {
+            putLong("sort_id", msgInfo.sortId)
+            putLong("row_id", msgInfo.rowId)
+            putString("jid", chatJid)
+            putInt("mat_entry_point", 64)
+            putLong("start_t", SystemClock.uptimeMillis())
+        })
+        runCatching {
+            val options = android.app.ActivityOptions.makeCustomAnimation(activity, 0, 0)
+            activity.startActivity(target, options.toBundle())
+        }.onFailure { HookErrors.swallowed("JumpFirstMessageHook", it) }
     }
 
     private fun queryFirstMessage(ctx: Context, rawJid: String): FirstMessageInfo? {
-        try {
-            val dbFile = File(ctx.filesDir.parentFile, "databases/msgstore.db")
-            if (!dbFile.exists()) return null
-
-            SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-                val sql = """
-                    WITH target_jid(jid_row_id) AS (
-                        SELECT _id FROM jid WHERE raw_string=? OR user=?
-                        UNION
-                        SELECT jm.jid_row_id FROM jid_map jm
-                        INNER JOIN jid j ON j._id = jm.lid_row_id
-                        WHERE j.raw_string=? OR j.user=?
-                        UNION
-                        SELECT jm.lid_row_id FROM jid_map jm
-                        INNER JOIN jid j ON j._id = jm.jid_row_id
-                        WHERE j.raw_string=? OR j.user=?
-                    ), target_chat AS (
-                        SELECT _id FROM chat WHERE jid_row_id IN (SELECT jid_row_id FROM target_jid)
-                    )
-                    SELECT m._id, m.sort_id, m.chat_row_id
-                    FROM message m
-                    INNER JOIN target_chat c ON c._id = m.chat_row_id
-                    ORDER BY m.sort_id ASC, m._id ASC
-                    LIMIT 1
-                """.trimIndent()
-
-                val cursor: Cursor? = db.rawQuery(
-                    sql,
-                    arrayOf(rawJid, rawJid, rawJid, rawJid, rawJid, rawJid)
-                )
-
-                cursor?.use {
-                    if (it.moveToFirst()) {
-                        return FirstMessageInfo(
-                            rowId = it.getLong(0),
-                            sortId = it.getLong(1),
-                            chatRowId = it.getLong(2)
-                        )
-                    }
+        val file = File(ctx.filesDir.parentFile, "databases/msgstore.db")
+        if (!file.isFile) return null
+        return runCatching {
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                val ids = linkedSetOf<String>()
+                db.query("jid", arrayOf("_id"), "raw_string = ? OR user = ?", arrayOf(rawJid, rawJid),
+                    null, null, null).use { matches ->
+                    while (matches.moveToNext()) ids.add(matches.getString(0))
                 }
-
-                // Fallback simpler query
-                val fallbackSql = """
-                    SELECT m._id, m.sort_id, m.chat_row_id
-                    FROM message m
-                    INNER JOIN chat c ON m.chat_row_id = c._id
-                    INNER JOIN jid j ON c.jid_row_id = j._id
-                    WHERE j.raw_string=? OR j.user=?
-                    ORDER BY m.sort_id ASC, m._id ASC
-                    LIMIT 1
-                """.trimIndent()
-
-                val fallbackCursor: Cursor? = db.rawQuery(fallbackSql, arrayOf(rawJid, rawJid))
-                fallbackCursor?.use {
-                    if (it.moveToFirst()) {
-                        return FirstMessageInfo(
-                            rowId = it.getLong(0),
-                            sortId = it.getLong(1),
-                            chatRowId = it.getLong(2)
-                        )
+                if (ids.isEmpty()) return null
+                // Older databases have no alias table. A direct match is sufficient in that case.
+                val direct = ids.toTypedArray()
+                val args = direct.joinToString { "?" }
+                try {
+                    db.query("jid_map", arrayOf("jid_row_id", "lid_row_id"),
+                        "jid_row_id IN ($args) OR lid_row_id IN ($args)", direct + direct,
+                        null, null, null).use { aliases ->
+                        while (aliases.moveToNext()) {
+                            aliases.getString(0)?.let(ids::add)
+                            aliases.getString(1)?.let(ids::add)
+                        }
                     }
+                } catch (_: android.database.sqlite.SQLiteException) {
+                    // Use the IDs already resolved above.
                 }
+                val chats = "SELECT _id FROM chat WHERE jid_row_id IN (${ids.joinToString { "?" }})"
+                db.query("message", arrayOf("_id", "sort_id", "chat_row_id"),
+                    "chat_row_id IN ($chats)", ids.toTypedArray(), null, null, "sort_id, _id", "1")
+                    .use { row ->
+                        if (row.moveToNext()) FirstMessageInfo(row.getLong(0), row.getLong(1), row.getLong(2))
+                        else null
+                    }
             }
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG queryFirstMessage error: ${t.message}")
-        }
-        return null
+        }.onFailure { HookErrors.swallowed("JumpFirstMessageHook", it) }.getOrNull()
     }
 
     private fun extractChatJidFromActivity(activity: Activity): String? {

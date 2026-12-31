@@ -22,7 +22,7 @@ SOURCE = Path("app/src/main/java/com/waenhancer/xposed/features/media/MediaQuali
 FIXTURE = Path("qa/fixtures/media_quality/MediaScreenshotPropsChecks.java")
 DECLARATIONS = ("IMAGE_MAX_KB", "IMAGE_MAX_EDGE", "IMAGE_MAX_SIZE_PROPS",
                 "IMAGE_QUALITY_PROPS", "IMAGE_MAX_EDGE_PROPS")
-METHOD = "public static void configurePropertyOverrides(boolean imageEnabled)"
+METHOD = "public static void configurePropertyOverrides(boolean imageEnabled, boolean videoEnabled)"
 
 
 def production_fragment(source: str) -> str:

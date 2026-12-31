@@ -100,8 +100,10 @@
     <string name="feat_freezelastseen_desc">Son görülme zamanınız sabit kalacak şekilde dondurulur</string>
     <string name="feat_ghostmode_t_title">Yazmayı Gizle</string>
     <string name="feat_ghostmode_t_desc">Kullanıcılar yazdığınızı göremez</string>
+    <string name="feat_typing_as_recording_title">Yazarken ses kaydı durumunu göster</string>
+    <string name="feat_typing_as_recording_desc">Siz yazarken diğer kişiler “ses kaydediyor…” ifadesini görür. Yazmayı Gizle ve Hayalet Modu önceliklidir.</string>
     <string name="feat_ghostmode_r_title">Kayıt Sesini Gizle</string>
-    <string name="feat_ghostmode_r_desc">Kullanıcılar ses kaydettiğinizi göremez</string>
+    <string name="feat_ghostmode_r_desc">Sesli mesaj kaydederken kayıt göstergesini gizleyin.</string>
     <string name="feat_stealth_status_view_title">Durum Görünümünü Gizle</string>
     <string name="feat_stealth_status_view_desc">Kullanıcıların haberi olmadan durumları görüntüleyin</string>
     <string name="feat_hide_read_receipts_title">Mavi İşaretleri Gizle</string>
@@ -193,7 +195,7 @@
     <string name="feat_broadcast_tag_title">Sohbet yayını simgesini göster</string>
     <string name="feat_broadcast_tag_desc">Kişi yayın yoluyla mesaj gönderdiyse bir simge gösterir</string>
     <string name="feat_group_admin_tools_title">Yönetici Grubu Simgesini Göster</string>
-    <string name="feat_group_admin_tools_desc">Grup yöneticisi olan kullanıcının adının yanında bir yönetici simgesi göster</string>
+    <string name="feat_group_admin_tools_desc">Grup yöneticilerinin adlarının yanına bir simge ekleyin.</string>
     <string name="feat_call_type_controller_title">Çağrı türü seçimini etkinleştir</string>
     <string name="feat_call_type_controller_desc">Telefonla mı yoksa WhatsApp üzerinden mi arama yapmak istediğinizi seçebileceğiniz bir seçenek göster</string>
     <string name="feat_status_text_composer_title">Metin durumu için özel renkler</string>
@@ -249,9 +251,9 @@
     <string name="feat_typing_online_toasts_title">Çevrimiçi iletişimde tostu göster</string>
     <string name="feat_typing_online_toasts_desc">Bir kişi çevrimiçi olduğunda kadeh kaldır</string>
     <string name="feat_channels_enhancements_title">Kanal Önerilerini Kaldır</string>
-    <string name="feat_channels_enhancements_desc">Durum sekmesinden Kanal Önerilerini kaldır</string>
+    <string name="feat_channels_enhancements_desc">Güncellemeler sekmesindeki kanal önerilerini gizleyin.</string>
     <string name="feat_chat_filters_title">Tür için filtre sohbetlerini etkinleştir</string>
-    <string name="feat_chat_filters_desc">Gruplar, kişiler ve okunmamış mesajlar için sohbet filtreleme seçeneklerini göster</string>
+    <string name="feat_chat_filters_desc">Sohbetleri gruplara, kişilere ve okunmamış mesajlara göre filtreleyin.</string>
     <string name="feat_hide_ui_tabs_title">Ana Sayfadaki Sekmeleri Gizle</string>
     <string name="feat_hide_ui_tabs_desc">Ana ekrandaki Güncellemeler, Topluluklar ve Çağrılar gibi sekmeleri gizle</string>
     <string name="feat_instagram_status_layout_title">Ana Ekranda IGStatus\'u Etkinleştir</string>

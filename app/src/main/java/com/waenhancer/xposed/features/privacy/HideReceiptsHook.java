@@ -26,7 +26,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
@@ -294,6 +293,7 @@ public class HideReceiptsHook extends BaseFeature {
                                 && ExplicitReadReceiptPolicy.refreshJobGrant(
                                 XposedHelpers.getAdditionalInstanceField(job, ExplicitReadReceiptPolicy.JOB_GRANT_KEY),
                                 jid, target, hideDelivery, EXPLICIT_RECEIPT_IDS, SystemClock.elapsedRealtime())) {
+                            observeReadJob(job, target);
                             return;
                         }
                         if (shouldHideReadReceipt(target)) {
@@ -321,8 +321,20 @@ public class HideReceiptsHook extends BaseFeature {
                             param.setResult(null);
                             return;
                         }
-                        // The receipt is going out: it is no longer owed.
-                        UnsentReadLedger.markSent(context, target, BlueOnReplyHook.readReceiptMessageIds(job));
+                        observeReadJob(job, target);
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        ReadDispatch dispatch;
+                        synchronized (runningReads) {
+                            dispatch = runningReads.remove(param.thisObject);
+                        }
+                        // WhatsApp can finish successfully without sending anything, or only
+                        // sync read-self to linked devices. Require the matching wire IDs too.
+                        if (!param.hasThrowable() && dispatch != null && !dispatch.written.isEmpty()) {
+                            UnsentReadLedger.markSent(context, dispatch.chat, dispatch.written);
+                        }
                     }
                 });
             }
@@ -431,8 +443,8 @@ public class HideReceiptsHook extends BaseFeature {
                         // two privacy controls. Preserve all other nodes and their sts.
                         if (type != null && !isReadReceipt) return;
 
-                        String to = getAttributeValue(node, "to");
-                        String participant = getAttributeValue(node, "participant");
+                        String to = WaJid.raw(getAttributeValue(node, "to"));
+                        String participant = WaJid.raw(getAttributeValue(node, "participant"));
                         String messageId = getAttributeValue(node, "id");
 
                         boolean isStatusStanza = isStatusTarget(to, participant);
@@ -453,8 +465,6 @@ public class HideReceiptsHook extends BaseFeature {
                         if (ExplicitReadReceiptPolicy.maySend(type, target, messageId,
                                 hideDelivery, EXPLICIT_RECEIPT_IDS,
                                 SystemClock.elapsedRealtime())) {
-                            UnsentReadLedger.markSent(context, target,
-                                    messageId != null ? Collections.singletonList(messageId) : null);
                             return;
                         }
                         boolean hideRead = isReadReceipt && shouldHideReadReceipt(target);
@@ -467,9 +477,6 @@ public class HideReceiptsHook extends BaseFeature {
                         } else if (hideRead) {
                             applyHideRead(node);
                             UnsentReadLedger.track(context, target, participant, messageId);
-                        } else if (isReadReceipt) {
-                            UnsentReadLedger.markSent(context, target,
-                                    messageId != null ? Collections.singletonList(messageId) : null);
                         }
                     }
                 });
@@ -1074,8 +1081,8 @@ public class HideReceiptsHook extends BaseFeature {
                 Object node = param.args[0];
                 if (!protocolTreeNodeClass.isInstance(node)) return;
                 if (!SafeHooks.test(() -> isLeakedDeliveryReceipt(node, tagField, childrenField))) return;
-                String to = getAttributeValue(node, "to");
-                String participant = getAttributeValue(node, "participant");
+                String to = WaJid.raw(getAttributeValue(node, "to"));
+                String participant = WaJid.raw(getAttributeValue(node, "participant"));
                 if (isStatusTarget(to, participant)) return;
                 String target = resolveConversationTarget(to, participant);
                 if (target == null || WaJid.isNewsletter(target)) return;
@@ -1084,7 +1091,74 @@ public class HideReceiptsHook extends BaseFeature {
                     UnsentReadLedger.track(context, target, participant, getAttributeValue(node, "id"));
                 }
             }
+
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                if (param.hasThrowable() || !protocolTreeNodeClass.isInstance(param.args[0])) return;
+                try {
+                    recordWrittenRead(param.args[0], tagField, childrenField);
+                } catch (Throwable error) {
+                    HookErrors.swallowed("HideReceiptsHook", error);
+                }
+            }
         });
+    }
+
+    // Job execution waits for the acknowledgement on a different thread from the writer.
+    // Scope observations to that execution so retries cannot inherit a failed write.
+    private final Map<Object, ReadDispatch> runningReads = new IdentityHashMap<>();
+
+    private static final class ReadDispatch {
+        final String chat;
+        final Set<String> requested;
+        final Set<String> written = new LinkedHashSet<>();
+
+        ReadDispatch(String chat, Set<String> requested) {
+            this.chat = chat;
+            this.requested = requested;
+        }
+    }
+
+    private void observeReadJob(Object job, String target) {
+        if (target == null) return;
+        Set<String> ids = BlueOnReplyHook.readReceiptMessageIds(job);
+        if (ids.isEmpty()) return;
+        synchronized (runningReads) {
+            runningReads.put(job, new ReadDispatch(target, ids));
+        }
+    }
+
+    private void recordWrittenRead(Object node, Field tag, Field children) throws IllegalAccessException {
+        if (!"receipt".equals(tag.get(node)) || !"read".equals(getAttributeValue(node, "type"))) return;
+        String to = WaJid.raw(getAttributeValue(node, "to"));
+        String participant = WaJid.raw(getAttributeValue(node, "participant"));
+        if (to == null || isStatusTarget(to, participant)) return;
+        String target = resolveConversationTarget(to, participant);
+        String id = getAttributeValue(node, "id");
+        if (target == null || id == null) return;
+        Set<String> written = new LinkedHashSet<>();
+        written.add(id);
+        // Batched read receipts carry additional IDs only under list/item.
+        Object[] nodes = children == null ? null : (Object[]) children.get(node);
+        if (nodes != null) for (Object list : nodes) {
+            if (list == null || !"list".equals(tag.get(list))) continue;
+            Object[] items = (Object[]) children.get(list);
+            if (items == null) continue;
+            for (Object item : items) {
+                if (item != null && "item".equals(tag.get(item))) {
+                    String extra = getAttributeValue(item, "id");
+                    if (extra != null) written.add(extra);
+                }
+            }
+        }
+        synchronized (runningReads) {
+            for (ReadDispatch dispatch : runningReads.values()) {
+                if (!target.equals(dispatch.chat) || !dispatch.requested.contains(id)) continue;
+                for (String value : written) {
+                    if (dispatch.requested.contains(value)) dispatch.written.add(value);
+                }
+            }
+        }
     }
 
     private static final Set<String> CALL_RECEIPT_CHILDREN =

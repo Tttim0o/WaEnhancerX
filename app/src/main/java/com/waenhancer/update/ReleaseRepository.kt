@@ -60,7 +60,8 @@ data class WaexRelease(
 
 object ReleaseRepository {
     /** Official builds' release repositories. */
-    private const val OFFICIAL_REPOSITORY = "WaEnhancerX/WaEnhancerX"
+    private const val OFFICIAL_REPOSITORY = "WaEnhancerX/WaEnhancer"
+    private const val LEGACY_REPOSITORY = "WaEnhancerX/WaEnhancerX" // Release metadata cached before the rename.
     private const val MODULE_REPOSITORY = "Xposed-Modules-Repo/com.waenhancer"
 
     /**
@@ -68,14 +69,14 @@ object ReleaseRepository {
      * fork's own releases (no release index there); official builds leave it at the default.
      */
     internal val FORK_REPOSITORY: String? = com.waenhancer.app.BuildConfig.UPDATE_REPOSITORY
-        .takeIf { it.isNotBlank() && it != MODULE_REPOSITORY && it != OFFICIAL_REPOSITORY }
+        .takeIf { it.isNotBlank() && it != MODULE_REPOSITORY && it != OFFICIAL_REPOSITORY && it != LEGACY_REPOSITORY }
 
     /** Repositories whose release assets and pages may be trusted. */
-    internal val ALLOWED_REPOSITORIES = listOfNotNull(FORK_REPOSITORY, OFFICIAL_REPOSITORY, MODULE_REPOSITORY)
+    internal val ALLOWED_REPOSITORIES = listOfNotNull(FORK_REPOSITORY, OFFICIAL_REPOSITORY, LEGACY_REPOSITORY, MODULE_REPOSITORY)
 
     /**
      * Repository serving each channel through the GitHub Releases API fallback: stable and beta
-     * live in the Xposed module repository, nightly only in WaEnhancerX/WaEnhancerX.
+     * live in the Xposed module repository and nightly lives in the project repository.
      */
     internal val CHANNEL_REPOSITORIES = FORK_REPOSITORY?.let { fork -> UpdateChannel.entries.associateWith { fork } }
         ?: mapOf(
@@ -83,7 +84,7 @@ object ReleaseRepository {
             UpdateChannel.BETA to MODULE_REPOSITORY,
             UpdateChannel.NIGHTLY to OFFICIAL_REPOSITORY,
         )
-    internal const val INDEX_BASE_URL = "https://raw.githubusercontent.com/WaEnhancerX/WaEnhancerX/release-index/"
+    internal const val INDEX_BASE_URL = "https://raw.githubusercontent.com/$OFFICIAL_REPOSITORY/release-index/"
     val RELEASES_URL = "https://github.com/${FORK_REPOSITORY ?: OFFICIAL_REPOSITORY}/releases"
     // A fork's test builds are published many times a day; check them more often.
     private val CACHE_TTL_MS = if (FORK_REPOSITORY != null) 5 * 60_000L else 3600_000L
@@ -273,7 +274,16 @@ object ReleaseRepository {
     /** Version code of a version name on the channel scale; 0 when the name is invalid. */
     fun versionCode(version: String): Long = UpdateChannel.versionCodeOf(version) ?: 0L
 
-    internal fun versionCodeFromTag(tagName: String): Long = versionCode(versionFromTag(tagName))
+    internal fun versionCodeFromTag(tagName: String): Long {
+        val legacyCode = versionCode(versionFromTag(tagName))
+        if (legacyCode == 0L) return 0L
+        val tag = tagName.trim().removePrefix("debug-")
+        val prefix = tag.substringBefore('-', missingDelimiterValue = "")
+        // New release tags carry the APK's actual monotonic versionCode. Older semantic-only
+        // tags remain supported through the legacy name-derived formula.
+        val recorded = prefix.toLongOrNull()?.takeIf { it in legacyCode..2_100_000_000L }
+        return recorded ?: legacyCode
+    }
 
     fun versionFromTag(tagName: String): String {
         val tag = tagName.trim().removePrefix("debug-")

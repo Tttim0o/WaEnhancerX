@@ -268,6 +268,29 @@ Thanks go to these wonderful people ([emoji key](https://allcontributors.org/doc
       <a href="https://github.com/WaEnhancerX/WaEnhancerX/commits?author=Tttim0o" title="Code">💻</a>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top" width="180">
+      <a href="https://github.com/DemonPalace">
+        <img src="https://avatars.githubusercontent.com/u/35497978?v=4" width="100px" alt="DemonPalace" /><br />
+        <sub><b>DemonPalace</b></sub>
+      </a><br />
+      <a href="https://github.com/WaEnhancerX/WaEnhancer/pull/293" title="Code">💻</a>
+    </td>
+    <td align="center" valign="top" width="180">
+      <a href="https://github.com/saeed-io">
+        <img src="https://avatars.githubusercontent.com/u/114274102?v=4" width="100px" alt="saeed-io" /><br />
+        <sub><b>saeed-io</b></sub>
+      </a><br />
+      <a href="https://github.com/WaEnhancerX/WaEnhancer/pull/296" title="Code">💻</a>
+    </td>
+    <td align="center" valign="top" width="180">
+      <a href="https://github.com/juexinMeow">
+        <img src="https://avatars.githubusercontent.com/u/98002834?v=4" width="100px" alt="juexinMeow" /><br />
+        <sub><b>juexinMeow</b></sub>
+      </a><br />
+      <a href="https://github.com/WaEnhancerX/WaEnhancer/pull/49" title="Translation">🌍</a>
+    </td>
+  </tr>
 </table>
 
 See the complete [GitHub contribution history](https://github.com/WaEnhancerX/WaEnhancerX/graphs/contributors).

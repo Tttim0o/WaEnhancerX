@@ -1364,10 +1364,12 @@ data class ContactPrivacy(
     val id: String,
     val name: String,
     val jid: String,
-    val hideSeen: Boolean = false,
-    val hideTyping: Boolean = false,
-    val hideRecording: Boolean = false,
-    val antiRevoke: Boolean = false,
+    // null means "no override here: follow the live global switch", matching how
+    // CustomPrivacyHook/PrivacyPrefs resolve these rules (rule.has(key) ? rule : global).
+    val hideSeen: Boolean? = null,
+    val hideTyping: Boolean? = null,
+    val hideRecording: Boolean? = null,
+    val antiRevoke: Boolean? = null,
     val freezeLastSeen: Boolean = false,
     val scope: String = "always", // "always" | "scheduled" | "temporary"
     val startHour: Int = 9,
@@ -1384,14 +1386,30 @@ private fun saveContactPrivacy(preferenceManager: WaexPreferenceManager, updated
         ?: preferenceManager.getString("per_contact_rules_${updated.jid}", null)
     val json = if (currentRules == null) org.json.JSONObject() else org.json.JSONObject(currentRules)
     if (!json.has("name")) json.put("name", updated.name)
-    json.put("HideSeen", updated.hideSeen)
-    json.put("HideTyping", updated.hideTyping)
-    json.put("HideRecording", updated.hideRecording)
-    json.put("AntiRevoke", updated.antiRevoke)
-    // This legacy field is independent of BlockCall. The public hooks currently
-    // consume only the global freeze-last-seen preferences.
+
+    fun applyOverride(key: String, value: Boolean?) {
+        // A null value is not an override: omit the key so this contact keeps
+        // following the global switch, instead of forcing an explicit false forever.
+        if (value == null) json.remove(key) else json.put(key, value)
+    }
+    applyOverride("HideSeen", updated.hideSeen)
+    applyOverride("HideTyping", updated.hideTyping)
+    applyOverride("HideRecording", updated.hideRecording)
+    applyOverride("AntiRevoke", updated.antiRevoke)
+    // This legacy field has no global fallback of its own; it is only ever explicit.
     json.put("FreezeLastSeen", updated.freezeLastSeen)
     json.put("scope", updated.scope)
+
+    val overrideKeys = listOf("HideSeen", "HideTyping", "HideRecording", "AntiRevoke", "BlockCall")
+    val hasAnyOverride = overrideKeys.any { json.has(it) } || updated.freezeLastSeen || updated.scope != "always"
+    if (!hasAnyOverride) {
+        // Nothing left to override: drop the entry instead of keeping an empty one.
+        preferenceManager.remove("${updated.id}_privacy")
+        preferenceManager.remove("${updated.jid}_privacy")
+        preferenceManager.remove("per_contact_rules_${updated.jid}")
+        return
+    }
+
     val jsonStr = json.toString()
     preferenceManager.putString("${updated.id}_privacy", jsonStr)
     preferenceManager.putString("${updated.jid}_privacy", jsonStr)
@@ -1424,10 +1442,10 @@ fun loadContactPrivacyList(context: Context, preferenceManager: WaexPreferenceMa
                         id = number,
                         name = resolvedName,
                         jid = jid,
-                        hideSeen = json.optBoolean("HideSeen", false),
-                        hideTyping = json.optBoolean("HideTyping", false),
-                        hideRecording = json.optBoolean("HideRecording", false),
-                        antiRevoke = json.optBoolean("AntiRevoke", false),
+                        hideSeen = if (json.has("HideSeen")) json.optBoolean("HideSeen") else null,
+                        hideTyping = if (json.has("HideTyping")) json.optBoolean("HideTyping") else null,
+                        hideRecording = if (json.has("HideRecording")) json.optBoolean("HideRecording") else null,
+                        antiRevoke = if (json.has("AntiRevoke")) json.optBoolean("AntiRevoke") else null,
                         freezeLastSeen = json.optBoolean("FreezeLastSeen", false),
                         scope = json.optString("scope", "always")
                     )

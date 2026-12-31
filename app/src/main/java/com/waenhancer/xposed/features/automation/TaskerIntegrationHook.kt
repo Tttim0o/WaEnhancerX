@@ -2,9 +2,11 @@ package com.waenhancer.xposed.features.automation
 
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.content.SharedPreferences
 import android.os.Build
@@ -44,6 +46,7 @@ class TaskerIntegrationHook(
 
         registerSendMessageReceiver()
         hookIncomingMessages()
+        hookOutgoingMessages()
     }
 
     private fun registerSendMessageReceiver() {
@@ -127,6 +130,63 @@ class TaskerIntegrationHook(
     }
 
     /**
+     * Broadcasts a message *you* send, mirroring [hookIncomingMessages] so Tasker can react
+     * to outgoing messages too. Hooked at the SQLite insert level (like other DB-backed
+     * features in this project) rather than a bytecode method, since the plain row shape
+     * (table name, from_me, message_type, key_id, chat_row_id) is far more stable across
+     * WhatsApp builds than any single send-path method signature.
+     */
+    private fun hookOutgoingMessages() {
+        try {
+            XposedBridge.hookAllMethods(SQLiteDatabase::class.java, "insertWithOnConflict", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    try {
+                        if (!isEnabled("tasker_integration", false)) return
+                        val table = param.args.getOrNull(0) as? String ?: return
+                        if (table != "message" && table != "messages") return
+                        val values = param.args.getOrNull(2) as? ContentValues ?: return
+                        val fromMe = values.getAsInteger("from_me")
+                        if (fromMe == null || fromMe != 1) return
+                        // Only plain outgoing text/media rows; skip system and placeholder
+                        // rows (e.g. the type-15 "delete for everyone" marker).
+                        val messageType = values.getAsInteger("message_type")
+                        if (messageType != null && messageType == 15) return
+                        val keyId = values.getAsString("key_id") ?: return
+                        val chatRowId = values.getAsLong("chat_row_id") ?: return
+                        val db = param.thisObject as? SQLiteDatabase ?: return
+                        val jid = resolveOutgoingChatJid(db, chatRowId) ?: return
+                        if (jid.contains("status")) return
+
+                        val broadcastIntent = Intent(ACTION_MESSAGE_SENT).apply {
+                            putExtra("jid", jid)
+                            putExtra("message_id", keyId)
+                        }
+                        // The setting can change while the row is being resolved.
+                        if (!isEnabled("tasker_integration", false)) return
+                        context.sendBroadcast(broadcastIntent)
+                    } catch (t: Throwable) {
+                        // Suppress per-message hook exceptions
+                    }
+                }
+            })
+        } catch (t: Throwable) {
+            XposedBridge.log("[WAEX][Tasker] Error hooking outgoing messages: ${t.message}")
+        }
+    }
+
+    private fun resolveOutgoingChatJid(db: SQLiteDatabase, chatRowId: Long): String? {
+        if (chatRowId <= 0) return null
+        return try {
+            db.rawQuery(
+                "SELECT j.raw_string FROM chat c JOIN jid j ON j._id=c.jid_row_id WHERE c._id=? LIMIT 1",
+                arrayOf(chatRowId.toString())
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /**
      * Launch only from a focused, visible WhatsApp Activity. ActivityTracker can
      * hold a paused Activity, so a non-null reference alone is not sufficient.
      * Android 10+ restricts background Activity launches; never bypass the limit.
@@ -167,5 +227,6 @@ class TaskerIntegrationHook(
     companion object {
         const val ACTION_SEND_MESSAGE = "com.waenhancer.MESSAGE_SENT"
         const val ACTION_MESSAGE_RECEIVED = "com.waenhancer.MESSAGE_RECEIVED"
+        const val ACTION_MESSAGE_SENT = "com.waenhancer.MESSAGE_SENT_EVENT"
     }
 }

@@ -48,6 +48,9 @@ def run_java(name, body, production):
 src = ROOT / 'app/src/main/java/com/waenhancer/xposed/features/privacy'
 text = (src / 'HideReceiptsHook.java').read_text(encoding='utf-8')
 install = extract(text, '    private void hookSendReadReceiptJob()')
+install += '\n private final Map<Object, ReadDispatch> runningReads = new IdentityHashMap<>();\n'
+install += extract(text, '    private static final class ReadDispatch')
+install += extract(text, '    private void observeReadJob(')
 resolve = extract(text, '    private Method resolveReadReceiptExecution(')
 assert 'getDeclaredMethods()' not in install, 'Do not blanket-hook receipt job methods'
 assert 'matches.size() != 1' in resolve, 'Ambiguous DEX matches must be rejected'
@@ -89,6 +92,7 @@ public class TestReceiptExecutionContract {
  static class XC_MethodHook {
   static class MethodHookParam {
    Object thisObject; Member method; Object[] args; Object result; boolean cancelled;
+   boolean hasThrowable(){return false;}
    void setResult(Object result){this.result=result;cancelled=true;}
   }
   protected void beforeHookedMethod(MethodHookParam p){}

@@ -18,7 +18,7 @@ DEFAULT_SOURCE = (
     ROOT
     / "app/src/main/java/com/waenhancer/xposed/features/privacy/AntiRevokeHook.java"
 )
-EXPECTED_LOG_SITES = 32  # +1 type-name-only diagnostic for an unsafe revoke result type (2026-11-24).
+EXPECTED_LOG_SITES = 34  # Includes status installation and database fallback diagnostics.
 LOG_PREFIX = re.compile(
     r"catch\s*\(\s*Throwable\s+renderFailure\s*\)\s*\{\s*XposedBridge\.log\("
 )
@@ -35,6 +35,11 @@ def extract_actual_log(source: str) -> str:
     require(count == EXPECTED_LOG_SITES, (
         f"AntiRevokeHook diagnostic inventory changed: {count} != {EXPECTED_LOG_SITES}"
     ))
+    compact = " ".join(source.split())
+    require('XposedBridge.log(TAG + " Status revoke hook installed, arguments=" + revokeStatusMethod.getParameterTypes().length);' in compact,
+            "Status installation diagnostics may only expose the parameter count")
+    require('XposedBridge.log(TAG + " Status manager unresolved, using database fallback");' in compact,
+            "Status fallback diagnostic must be constant")
     matches = list(LOG_PREFIX.finditer(source))
     require(len(matches) == 1, "Expected one native-render failure catch/logger")
     index = matches[0].end()

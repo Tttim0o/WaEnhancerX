@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.waenhancer.xposed.core.BaseFeature;
 import com.waenhancer.xposed.core.wa.WaJid;
+import com.waenhancer.xposed.utils.HookErrors;
 import com.waenhancer.xposed.core.wa.WaTargets;
 import de.robv.android.xposed.XC_MethodHook;
 import com.waenhancer.xposed.core.privacy.PrivacyToggle;
@@ -13,11 +14,10 @@ import com.waenhancer.xposed.core.wa.SafeHooks;
 import java.lang.reflect.Method;
 
 /**
- * Typing Privacy: skips WhatsApp's outgoing "composing" (typing) and "recording" presence.
+ * Filter outgoing presence by its original state before optionally changing the typing indicator.
  *
  * The target is HandleMeComposing/sendComposing. Its int argument is the state
- * (0 = typing, 1 = recording) and its Jid argument is the chat. Both are located by parameter
- * type once, at hook time, so the callback never guesses from runtime values.
+ * (0 = typing, 1 = recording) and its Jid argument is the chat.
  */
 public class TypingPrivacyHook extends BaseFeature {
 
@@ -42,9 +42,15 @@ public class TypingPrivacyHook extends BaseFeature {
                 if (!(rawState instanceof Integer)) return;
                 int state = (Integer) rawState;
                 if (state != STATE_TYPING && state != STATE_RECORDING) return;
-                String chat = findChatJid(param.args);
-                if (SafeHooks.test(() -> shouldHide(state, chat))) {
-                    param.setResult(null);
+                try {
+                    if (shouldHide(state, findChatJid(param.args))) {
+                        param.setResult(null);
+                    } else if (state == STATE_TYPING && getPrivacy().isOn(PrivacyToggle.TYPING_AS_RECORDING)) {
+                        param.args[stateIndex] = STATE_RECORDING;
+                    }
+                } catch (Throwable error) {
+                    // A failed privacy lookup must never trigger a rewrite.
+                    HookErrors.swallowed("TypingPrivacyHook", error);
                 }
             }
         });

@@ -249,7 +249,9 @@ jobs:
       - name: Validate the version reported by the build
         id: version
         run: |
+          [ -n "$XPOSED_REPO_TOKEN" ] || { echo "::error::XPOSED_REPO_TOKEN is required to publish to both repositories."; exit 1; }
           [[ "$BUILD_VERSION_CODE" =~ ^[0-9]{5,10}$ ]] || { echo "::error::Unexpected version code."; exit 1; }
+          [ "$BUILD_VERSION_CODE" -le 2100000000 ] || { echo "::error::versionCode exceeds Android limit."; exit 1; }
           [[ "$BUILD_VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta-[0-9]+|-nightly\.[0-9]+\+[0-9a-f]{7,40})?$ ]] \
             || { echo "::error::Unexpected version name."; exit 1; }
           case "$CHANNEL" in
@@ -261,7 +263,9 @@ jobs:
           clean="${BUILD_VERSION_NAME%%+*}"
           {
             echo "clean_name=$clean"
-            echo "tag=$clean"
+            # Prefix every new release tag with its actual Android versionCode so the
+            # release index can preserve channel-switch ordering across beta/nightly.
+            echo "tag=${BUILD_VERSION_CODE}-${clean}"
           } >> "$GITHUB_OUTPUT"
 
       # The branch rules only let bypass actors push, so the bump commit needs a real identity.
@@ -364,9 +368,8 @@ jobs:
             release_artifacts/WaEnhancerX-v${{ steps.version.outputs.clean_name }}_release.apk
             release_artifacts/WaEnhancerX-v${{ steps.version.outputs.clean_name }}_debug.apk
 
-      # Stable and beta are also published to the module repository; nightly never is.
+      # Nightly is a prerelease in both repositories. Beta is a regular release on Xposed.
       - name: Publish to Xposed module repository
-        if: env.CHANNEL != 'nightly' && env.XPOSED_REPO_TOKEN != ''
         uses: softprops/action-gh-release@v2
         with:
           repository: Xposed-Modules-Repo/com.waenhancer
@@ -374,7 +377,7 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: WaEnhancerX v${{ steps.version.outputs.clean_name }}
           body_path: notes.txt
-          prerelease: ${{ env.CHANNEL != 'stable' }}
+          prerelease: ${{ env.CHANNEL == 'nightly' }}
           files: |
             release_artifacts/WaEnhancerX-v${{ steps.version.outputs.clean_name }}_release.apk
             release_artifacts/WaEnhancerX-v${{ steps.version.outputs.clean_name }}_debug.apk

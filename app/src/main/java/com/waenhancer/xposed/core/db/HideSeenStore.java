@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import com.waenhancer.xposed.utils.HookErrors;
+import com.waenhancer.xposed.core.wa.WaJid;
 
 
 public class HideSeenStore extends SQLiteOpenHelper {
@@ -65,8 +66,11 @@ public class HideSeenStore extends SQLiteOpenHelper {
         }
     }
 
+    private final Context appContext;
+
     private HideSeenStore(Context context) {
         super(context.getApplicationContext(), DATABASE_NAME, null, DATABASE_VERSION);
+        appContext = context.getApplicationContext();
     }
 
     public static HideSeenStore getInstance(Context context) {
@@ -174,10 +178,15 @@ public class HideSeenStore extends SQLiteOpenHelper {
                 SQLiteDatabase db = getWritableDatabase();
                 ContentValues values = new ContentValues();
                 values.put("read", sent ? 1 : 0);
+                List<String> aliases = WaJid.aliases(appContext, chat);
                 for (String id : messageIds) {
                     if (id == null || id.isEmpty()) continue;
-                    db.update(TABLE_NAME, values, "jid=? AND message_id=?", new String[]{chat, id});
-                    notifyChange(chat, id, TYPE_READ, sent);
+                    // An observed message and its acknowledged job can use different
+                    // WhatsApp identities. Update only verified aliases of this chat.
+                    for (String alias : aliases) {
+                        db.update(TABLE_NAME, values, "jid=? AND message_id=?", new String[]{alias, id});
+                        notifyChange(alias, id, TYPE_READ, sent);
+                    }
                 }
             } catch (Throwable ignored) { HookErrors.swallowed("HideSeenStore", ignored); }
         });

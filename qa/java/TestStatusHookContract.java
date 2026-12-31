@@ -107,6 +107,9 @@ public final class TestStatusHookContract {
         Key metadata = new Key("revoke-envelope", true);
         Key target = new Key("target-story", false);
         StatusHookContract.Target preserved = contract.incomingTarget(new Object[]{metadata, target, true});
+        check("target-story".equals(contract.incomingId(target)), "playback uses target ID");
+        check(contract.incomingId(metadata) == null && contract.incomingId(new Object()) == null,
+                "playback rejects own and unrelated keys");
         check(preserved != null && preserved.key == target && preserved.id.equals("target-story"),
                 "second key is target regardless of first-key identity/ownership");
         check(contract.incomingTarget(new Object[]{null, target, true}) != null, "nullable metadata is valid");

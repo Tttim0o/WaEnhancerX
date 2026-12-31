@@ -15,8 +15,8 @@ if not __debug__:
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "app/src/main/java/com/waenhancer/xposed/features/privacy/BlueOnReplyHook.java": 11,
-    "app/src/main/java/com/waenhancer/xposed/features/privacy/AntiRevokeHook.java": 32,
-    "app/src/main/java/com/waenhancer/xposed/features/conversation/PreserveDeleteForMeHook.kt": 9,
+    "app/src/main/java/com/waenhancer/xposed/features/privacy/AntiRevokeHook.java": 34,
+    "app/src/main/java/com/waenhancer/xposed/features/conversation/PreserveDeleteForMeHook.kt": 3,
     "app/src/main/java/com/waenhancer/xposed/features/conversation/AntiEditMessagesHook.kt": 7,
     "app/src/main/java/com/waenhancer/xposed/core/db/EditMessageStore.kt": 5,
     "app/src/main/java/com/waenhancer/xposed/features/customization/OnlinePresenceIndicatorsHook.kt": 2,
@@ -144,6 +144,10 @@ for removed in ('Captured hidden read job (pending=', 'No captured read jobs for
 for removed in ('Status root view still null after delay', 'No timestamp TextView in status view'):
     assert removed not in anti
 assert 'XposedBridge.log(TAG + " Cannot dispatch: WaJobManager or enqueueJobMethod is not ready")' in blue
+# The hook now funnels failures through one rate-limited log. Check its inputs too.
+failure_calls = re.findall(r'\breportFailure\s*\(([^)]*)\)', preserve.replace('fun reportFailure(stage: String)', ''))
+assert len(failure_calls) == 10
+assert all(re.fullmatch(r'"[A-Za-z ]+"', arg) for arg in failure_calls)
 assert 'Preserved Delete-For-Me: chat=' not in preserve
 online_presence = (ROOT / "app/src/main/java/com/waenhancer/xposed/features/customization/OnlinePresenceIndicatorsHook.kt").read_text()
 assert 'contactIdResolved=$hasContactId' not in online_presence

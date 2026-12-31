@@ -101,6 +101,8 @@
     <string name="feat_freezelastseen_desc">Tvoj čas zadnjega prikaza bo zamrznjen</string>
     <string name="feat_ghostmode_t_title">Skrij tipkanje</string>
     <string name="feat_ghostmode_t_desc">Uporabniki ne bodo videli, da tipkaš</string>
+    <string name="feat_typing_as_recording_title">Med tipkanjem prikaži snemanje</string>
+    <string name="feat_typing_as_recording_desc">Ko tipkate, drugi vidijo »snema zvok…«. Skrivanje tipkanja in način duha imata prednost.</string>
     <string name="feat_ghostmode_r_title">Skrij snemanje zvoka</string>
     <string name="feat_ghostmode_r_desc">Uporabniki ne bodo videli, da snemaš zvok</string>
     <string name="feat_stealth_status_view_title">Skrij ogled statusov</string>

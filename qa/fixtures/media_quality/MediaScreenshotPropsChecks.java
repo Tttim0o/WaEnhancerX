@@ -45,7 +45,7 @@ public final class MediaScreenshotPropsChecks {
         PropsOverrideHook.INTEGERS.put(876543, 42); // An unrelated user-authored ID.
         PropsOverrideHook.BOOLEANS.put(876544, false);
 
-        MediaQualityBypassHook.configurePropertyOverrides(true);
+        MediaQualityBypassHook.configurePropertyOverrides(true, true);
         imageProperties(PropsOverrideHook.INTEGERS, 1577, 1578, 1576, "default image");
         imageProperties(PropsOverrideHook.INTEGERS, 2477, 2475, 2476, "screenshot image");
         Set<Integer> expectedIds = new HashSet<>(Arrays.asList(
@@ -64,18 +64,33 @@ public final class MediaScreenshotPropsChecks {
         check(Boolean.FALSE.equals(PropsOverrideHook.BOOLEANS.get(9569)), "enabled 9569");
         check(Boolean.TRUE.equals(PropsOverrideHook.BOOLEANS.get(26289)), "enabled 26289");
         check(Boolean.TRUE.equals(PropsOverrideHook.BOOLEANS.get(22375)), "enabled 22375");
-        check(Boolean.FALSE.equals(PropsOverrideHook.BOOLEANS.get(14447)), "enabled 14447");
+        check(Boolean.FALSE.equals(PropsOverrideHook.BOOLEANS.get(14447)), "video enabled 14447");
         check(Integer.valueOf(42).equals(PropsOverrideHook.INTEGERS.get(876543)),
                 "unrelated integer retained on enable");
         check(Boolean.FALSE.equals(PropsOverrideHook.BOOLEANS.get(876544)),
                 "unrelated boolean retained on enable");
+
+        // 14447 (WhatsApp's own video-quality calculation) must track the video flag
+        // independently of the image flag, or enabling only image quality would leave
+        // WhatsApp's native video-quality calculation disabled for no reason.
+        MediaQualityBypassHook.configurePropertyOverrides(true, false);
+        check(!PropsOverrideHook.BOOLEANS.containsKey(14447),
+                "14447 untouched when only image quality is enabled");
+        check(Boolean.TRUE.equals(PropsOverrideHook.BOOLEANS.get(6033)),
+                "image-only props still applied with video disabled");
+        MediaQualityBypassHook.configurePropertyOverrides(false, true);
+        check(Boolean.FALSE.equals(PropsOverrideHook.BOOLEANS.get(14447)),
+                "14447 disabled when only video quality is enabled");
+        check(!PropsOverrideHook.INTEGERS.containsKey(1577),
+                "image props cleared when only video quality is enabled");
+        MediaQualityBypassHook.configurePropertyOverrides(true, true);
 
         // The feature registry loads custom overrides *after* these defaults.
         // Applying a user override last must remain possible.
         PropsOverrideHook.INTEGERS.put(2477, 2048);
         check(Integer.valueOf(2048).equals(PropsOverrideHook.INTEGERS.get(2477)),
                 "later custom property retains priority");
-        MediaQualityBypassHook.configurePropertyOverrides(false);
+        MediaQualityBypassHook.configurePropertyOverrides(false, false);
         cleared(PropsOverrideHook.INTEGERS, 1577, 1578, 1576, "default image");
         cleared(PropsOverrideHook.INTEGERS, 2477, 2475, 2476, "screenshot image");
         for (int[] other : new int[][] {
@@ -92,7 +107,7 @@ public final class MediaScreenshotPropsChecks {
         check(Boolean.FALSE.equals(PropsOverrideHook.BOOLEANS.get(876544)),
                 "unrelated boolean retained on disable");
 
-        MediaQualityBypassHook.configurePropertyOverrides(true);
+        MediaQualityBypassHook.configurePropertyOverrides(true, true);
         imageProperties(PropsOverrideHook.INTEGERS, 1577, 1578, 1576, "re-enabled default");
         imageProperties(PropsOverrideHook.INTEGERS, 2477, 2475, 2476, "re-enabled screenshot");
         check(PropsOverrideHook.INTEGERS.keySet().equals(expectedIds),

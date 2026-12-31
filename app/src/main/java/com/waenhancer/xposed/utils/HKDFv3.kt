@@ -1,49 +1,32 @@
 package com.waenhancer.xposed.utils
 
-import java.io.ByteArrayOutputStream
-import java.security.InvalidKeyException
-import java.security.NoSuchAlgorithmException
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
-import kotlin.math.ceil
 
-/**
- * HKDF (HMAC-based Extract-and-Expand Key Derivation Function) implementation matching WhatsApp's standard.
- */
+/** RFC 5869 SHA-256. A single JCA instance is local to each derivation. */
 class HKDFv3 {
-
-    fun deriveSecrets(inputKeyMaterial: ByteArray, salt: ByteArray = ByteArray(32), info: ByteArray?, outputLength: Int): ByteArray {
-        val prk: ByteArray
+    fun deriveSecrets(inputKeyMaterial: ByteArray, salt: ByteArray = ByteArray(32),
+                      info: ByteArray?, outputLength: Int): ByteArray {
+        val hmac = Mac.getInstance("HmacSHA256")
+        require(outputLength in 0..(255 * hmac.macLength))
+        val output = ByteArray(outputLength)
+        if (output.isEmpty()) return output
+        hmac.init(SecretKeySpec(if (salt.isEmpty()) ByteArray(hmac.macLength) else salt, hmac.algorithm))
+        val extracted = hmac.doFinal(inputKeyMaterial)
+        val block = ByteArray(hmac.macLength)
         try {
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(SecretKeySpec(salt, "HmacSHA256"))
-            prk = mac.doFinal(inputKeyMaterial)
-        } catch (e: Exception) {
-            throw AssertionError(e)
-        }
-
-        try {
-            val iterations = ceil(outputLength.toDouble() / 32.0).toInt()
-            var outputKey = ByteArray(0)
-            val outputStream = ByteArrayOutputStream()
-            var remainingLength = outputLength
-
-            for (i in 1 until 1 + iterations) {
-                val macIteration = Mac.getInstance("HmacSHA256")
-                macIteration.init(SecretKeySpec(prk, "HmacSHA256"))
-                macIteration.update(outputKey)
-                if (info != null) {
-                    macIteration.update(info)
-                }
-                macIteration.update(i.toByte())
-                outputKey = macIteration.doFinal()
-                val count = minOf(remainingLength, outputKey.size)
-                outputStream.write(outputKey, 0, count)
-                remainingLength -= count
+            hmac.init(SecretKeySpec(extracted, hmac.algorithm))
+            for (offset in output.indices step block.size) {
+                if (offset != 0) hmac.update(block)
+                info?.let(hmac::update)
+                hmac.update((offset / block.size + 1).toByte())
+                hmac.doFinal(block, 0)
+                block.copyInto(output, offset, endIndex = minOf(block.size, output.size - offset))
             }
-            return outputStream.toByteArray()
-        } catch (ex: Exception) {
-            throw AssertionError(ex)
+        } finally {
+            block.fill(0)
+            extracted.fill(0)
         }
+        return output
     }
 }

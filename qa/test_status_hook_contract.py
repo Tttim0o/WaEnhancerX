@@ -11,7 +11,7 @@ PRIVACY = ROOT / "app/src/main/java/com/waenhancer/xposed/features/privacy"
 
 
 def method(source: str, name: str, optional: bool = False) -> str:
-    match = re.search(r"    private (?:void|Object) " + re.escape(name) + r"\(", source)
+    match = re.search(r"    private (?:void|Object|String|Field) " + re.escape(name) + r"\(", source)
     if match is None:
         if optional:
             return ""
@@ -37,6 +37,10 @@ def main() -> None:
     source = args.source.read_text(encoding="utf-8")
     methods = "\n\n".join([
         method(source, "initMessageClasses"),
+        method(source, "resolveRevokeTarget"),
+        method(source, "revokeTargetId"),
+        method(source, "boundKey"),
+        method(source, "currentPageKey"),
         method(source, "hookStatusBytecodeRevocation"),
         method(source, "findArgumentOfType", optional=True),
     ])
@@ -56,7 +60,7 @@ def main() -> None:
         subprocess.run(["java", "-cp", str(temp), "StatusHookBindingChecks", args.scenario], check=True)
     if args.source.resolve() == (PRIVACY / "AntiRevokeHook.java").resolve():
         # Cache invalidation and call binding are checked alongside the compiled behavior.
-        for key in ("waex_status_to_message_mapper_v2", "waex_status_key_class_v3", "waex_revoke_status_manager_v3"):
+        for key in ("waex_status_to_message_mapper_v2", "waex_status_key_class_v4", "waex_revoke_status_manager_v4"):
             assert '"' + key + '"' in source, key
         assert "findArgumentOfType" not in method(source, "hookStatusBytecodeRevocation")
         assert "setHandledResult(param)" not in method(source, "hookStatusBytecodeRevocation")
