@@ -22,6 +22,7 @@ object VaultMedia {
 
     class Pending : java.io.Closeable {
         fun attach(bundle: Bundle) {}
+        fun confirmed(response: Bundle): Boolean = true
         override fun close() {}
     }
 
