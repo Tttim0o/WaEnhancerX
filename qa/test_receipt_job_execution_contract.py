@@ -48,6 +48,9 @@ def run_java(name, body, production):
 src = ROOT / 'app/src/main/java/com/waenhancer/xposed/features/privacy'
 text = (src / 'HideReceiptsHook.java').read_text(encoding='utf-8')
 install = extract(text, '    private void hookSendReadReceiptJob()')
+install += '\n private final Map<Object, ReadDispatch> runningReads = new IdentityHashMap<>();\n'
+install += extract(text, '    private static final class ReadDispatch')
+install += extract(text, '    private void observeReadJob(')
 resolve = extract(text, '    private Method resolveReadReceiptExecution(')
 assert 'getDeclaredMethods()' not in install, 'Do not blanket-hook receipt job methods'
 assert 'matches.size() != 1' in resolve, 'Ambiguous DEX matches must be rejected'
@@ -89,6 +92,7 @@ public class TestReceiptExecutionContract {
  static class XC_MethodHook {
   static class MethodHookParam {
    Object thisObject; Member method; Object[] args; Object result; boolean cancelled;
+   boolean hasThrowable(){return false;}
    void setResult(Object result){this.result=result;cancelled=true;}
   }
   protected void beforeHookedMethod(MethodHookParam p){}
@@ -131,6 +135,14 @@ public class TestReceiptExecutionContract {
  Object prefs=new Object();
  boolean blueEnabled;
  boolean isEnabled(String key,boolean value){return blueEnabled||value;}
+ /** PrivacyPrefs double: only the Blue-on-reply switch matters to the installer. */
+ class Privacy { boolean flag(String key){return "blueonreply".equals(key)&&blueEnabled;} }
+ Privacy getPrivacy(){return new Privacy();}
+ /** Unsent read-receipt ledger double: persistence is outside this installer fixture. */
+ static class UnsentReadLedger {
+  static void track(Object c,String chat,String participant,Set<String> ids){}
+  static void markSent(Object c,String chat,Set<String> ids){}
+ }
  static String canonicalJid(String value){return ReceiptJidPolicy.canonical(value);}
  boolean isManualSeenTickEnabled(){return false;}
  static String allowedRecipient;

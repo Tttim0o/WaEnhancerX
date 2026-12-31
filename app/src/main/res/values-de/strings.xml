@@ -89,7 +89,7 @@
     <string name="title_tasker_guide">Tasker-Integrationshandbuch</string>
     <string name="title_tasker_history">Tasker-Ausführungsverlauf</string>
     <string name="title_audio_ai_summary">Audio- und KI-Zusammenfassung</string>
-    <string name="title_bootloader_spoofer">Bootloader-Spoofer</string>
+    <string name="title_bootloader_spoofer">Keybox &amp; Bootloader</string>
     <string name="title_system_health">Systemzustand</string>
     <string name="title_changelog">Änderungsprotokoll</string>
     <string name="title_per_contact_privacy">Datenschutz pro Kontakt</string>
@@ -100,6 +100,8 @@
     <string name="feat_freezelastseen_desc">Dein zuletzt gesehener Zeitstempel wird dauerhaft eingefroren</string>
     <string name="feat_ghostmode_t_title">Eingabe ausblenden</string>
     <string name="feat_ghostmode_t_desc">Benutzer können nicht sehen, dass Sie tippen</string>
+    <string name="feat_typing_as_recording_title">Beim Tippen Aufnahme anzeigen</string>
+    <string name="feat_typing_as_recording_desc">Andere sehen beim Tippen „nimmt Audio auf…“. „Eingabe ausblenden“ und der Geistermodus haben Vorrang.</string>
     <string name="feat_ghostmode_r_title">Aufnahmeaudio ausblenden</string>
     <string name="feat_ghostmode_r_desc">Benutzer können nicht sehen, dass Sie Audio aufnehmen</string>
     <string name="feat_stealth_status_view_title">Statusansicht ausblenden</string>
@@ -143,7 +145,7 @@
     <string name="feat_toast_viewed_status_title">Toast auf angezeigten Status anzeigen</string>
     <string name="feat_toast_viewed_status_desc">Zeigt einen Toast an, wenn jemand Ihren Status sieht</string>
     <string name="feat_antidisappearing_title">Anti-Verschwinden von Nachrichten</string>
-    <string name="feat_antidisappearing_desc">Temporäre Nachrichten werden nicht für Sie gelöscht</string>
+    <string name="feat_antidisappearing_desc">Nachrichten nach Ablauf des Timers im Chat behalten.</string>
     <string name="feat_toastdeleted_title">Toastbenachrichtigung beim Löschen einer Nachricht anzeigen</string>
     <string name="feat_toastdeleted_desc">Toastbenachrichtigung anzeigen, wenn ein Kontakt eine Nachricht löscht</string>
     <string name="feat_toast_viewed_message_title">Toast anzeigen, wenn Sie Ihre Nachricht angesehen haben</string>
@@ -225,7 +227,7 @@
     <string name="feat_bubble_colors_title">Blasenfarben ändern</string>
     <string name="feat_bubble_colors_desc">Ändern Sie die Blasenfarbe auf dem Konversationsbildschirm</string>
     <string name="feat_custom_theme_title">Benutzerdefiniertes Theme-CSS</string>
-    <string name="feat_custom_theme_desc">Passen Sie Ihre WhatsApp mithilfe von CSS-Stilen an</string>
+    <string name="feat_custom_theme_desc">Das Aussehen von WhatsApp mit eigenen CSS-Regeln ändern.</string>
     <string name="feat_custom_time_format_title">Sekunden auf Zeitstempel</string>
     <string name="feat_custom_time_format_desc">Sekunden neben jedem Zeitstempel in der WhatsApp-App anzeigen</string>
     <string name="feat_custom_toolbar_title">Neuer Einstellungsstil</string>
@@ -272,8 +274,8 @@
     <string name="feat_supported_versions_desc">Verifizierte WhatsApp- und WA Business-Versionen und Platzhalter verwalten</string>
     <string name="feat_bypass_version_check_title">Versionsprüfung deaktivieren</string>
     <string name="feat_bypass_version_check_desc">Deaktiviert die unterstützte Versionsprüfung von WhatsApp</string>
-    <string name="feat_bootloader_spoofer_title">Bootloader-Spoofer</string>
-    <string name="feat_bootloader_spoofer_desc">Verifizierte Boot-Bescheinigung für WhatsApp-Integritätsprüfungen fälschen</string>
+    <string name="feat_bootloader_spoofer_title">Keybox &amp; Bootloader</string>
+    <string name="feat_bootloader_spoofer_desc">Verwende eine verwaltete oder eigene Keybox, um die WhatsApp-Integritätsprüfungen zu bestehen</string>
     <string name="feat_license_verification_title">Lizenzüberprüfung und -aktivierung</string>
     <string name="feat_license_verification_desc">Verwaltet die Eingabe und Validierung von Lizenzschlüsseln</string>
     <string name="feat_pro_features_unlock_title">Pro-Feature-Management</string>

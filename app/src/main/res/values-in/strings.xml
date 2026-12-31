@@ -89,7 +89,7 @@
     <string name="title_tasker_guide">Panduan Integrasi Tasker</string>
     <string name="title_tasker_history">Riwayat Eksekusi Tasker</string>
     <string name="title_audio_ai_summary">Ringkasan Audio &amp; AI</string>
-    <string name="title_bootloader_spoofer">Spoofer Pemuat Boot</string>
+    <string name="title_bootloader_spoofer">Keybox &amp; Bootloader</string>
     <string name="title_system_health">Kesehatan Sistem</string>
     <string name="title_changelog">Catatan Perubahan</string>
     <string name="title_per_contact_privacy">Privasi Per Kontak</string>
@@ -100,6 +100,8 @@
     <string name="feat_freezelastseen_desc">Waktu terakhir terlihat Anda akan dibekukan</string>
     <string name="feat_ghostmode_t_title">Sembunyikan Pengetikan</string>
     <string name="feat_ghostmode_t_desc">Pengguna tidak dapat melihat bahwa Anda sedang mengetik</string>
+    <string name="feat_typing_as_recording_title">Tampilkan status merekam saat mengetik</string>
+    <string name="feat_typing_as_recording_desc">Orang lain melihat “merekam audio…” saat Anda mengetik. Sembunyikan Pengetikan dan Mode Hantu diutamakan.</string>
     <string name="feat_ghostmode_r_title">Sembunyikan Rekaman Audio</string>
     <string name="feat_ghostmode_r_desc">Pengguna tidak dapat melihat bahwa Anda sedang merekam audio</string>
     <string name="feat_stealth_status_view_title">Sembunyikan Tampilan Status</string>
@@ -119,7 +121,7 @@
     <string name="feat_hideonceseen_title">Sembunyikan tanda dilihat Sekali Lihat</string>
     <string name="feat_hideonceseen_desc">Sembunyikan bahwa Anda telah melihat media Sekali Lihat</string>
     <string name="feat_anti_revoke_title">Pesan Anti Pencabutan</string>
-    <string name="feat_anti_revoke_desc">Pesan tidak akan dihapus untuk Anda</string>
+    <string name="feat_anti_revoke_desc">Simpan pesan di obrolan meski pengirim menghapusnya untuk semua orang.</string>
     <string name="feat_preserve_own_revoke_title">Simpan Pesan Saya yang Dicabut</string>
     <string name="feat_preserve_own_revoke_desc">Simpan salinan lokal Anda setelah Hapus untuk Semua Orang dan hapus untuk penerima</string>
     <string name="feat_antirevokestatus_title">Status Anti-Hapus</string>
@@ -137,13 +139,13 @@
     <string name="feat_custom_privacy_title">Privasi Khusus per kontak</string>
     <string name="feat_custom_privacy_desc">Aktifkan tombol privasi khusus pada layar informasi kontak</string>
     <string name="feat_call_privacy_title">Blokir Panggilan</string>
-    <string name="feat_call_privacy_desc">Blokir panggilan WhatsApp berdasarkan jenis privasi</string>
+    <string name="feat_call_privacy_desc">Pilih siapa yang boleh menelepon Anda di WhatsApp.</string>
     <string name="feat_autonext_status_title">Nonaktifkan Status Lewati Otomatis</string>
     <string name="feat_autonext_status_desc">Mencegah status saat ini berpindah secara otomatis ke status berikutnya</string>
     <string name="feat_toast_viewed_status_title">Bersulang saat melihat status Anda</string>
     <string name="feat_toast_viewed_status_desc">Menampilkan roti panggang jika seseorang melihat status Anda</string>
     <string name="feat_antidisappearing_title">Pesan Anti Hilang</string>
-    <string name="feat_antidisappearing_desc">Pesan sementara tidak akan dihapus untuk Anda</string>
+    <string name="feat_antidisappearing_desc">Simpan pesan sementara setelah waktunya habis.</string>
     <string name="feat_toastdeleted_title">Tampilkan pemberitahuan roti panggang saat menghapus pesan</string>
     <string name="feat_toastdeleted_desc">Tampilkan pemberitahuan bersulang jika ada kontak yang menghapus pesan apa pun</string>
     <string name="feat_toast_viewed_message_title">Tunjukkan roti panggang saat melihat pesan Anda</string>
@@ -173,7 +175,7 @@
     <string name="feat_removeforwardlimit_title">Hapus Batas Maju</string>
     <string name="feat_removeforwardlimit_desc">Hapus batas penerusan untuk 5 obrolan (normal) dan 1 obrolan (beberapa kali)</string>
     <string name="feat_sticker_confirm_alert_title">Konfirmasi Sebelum Mengirim Stiker</string>
-    <string name="feat_sticker_confirm_alert_desc">Tampilkan dialog sebelum mengirim stiker</string>
+    <string name="feat_sticker_confirm_alert_desc">Minta konfirmasi setiap kali Anda akan mengirim stiker.</string>
     <string name="feat_stamp_copied_message_title">Hapus Stempel dari Pesan yang Disalin</string>
     <string name="feat_stamp_copied_message_desc">Menghapus nama dan tanggal ketika menyalin lebih dari satu pesan</string>
     <string name="feat_doubletap2like_title">Aktifkan Klik Dua Kali untuk Bereaksi</string>
@@ -191,7 +193,7 @@
     <string name="feat_unlimited_pinned_chats_title">Nonaktifkan Batas Obrolan yang Disematkan</string>
     <string name="feat_unlimited_pinned_chats_desc">Nonaktifkan batas 3 obrolan yang dipasangi pin</string>
     <string name="feat_broadcast_tag_title">Tampilkan ikon siaran obrolan</string>
-    <string name="feat_broadcast_tag_desc">Menampilkan ikon jika kontak mengirim pesan melalui siaran</string>
+    <string name="feat_broadcast_tag_desc">Tandai pesan yang dikirim melalui daftar siaran.</string>
     <string name="feat_group_admin_tools_title">Tampilkan Ikon Grup Admin</string>
     <string name="feat_group_admin_tools_desc">Tampilkan ikon admin di sebelah nama pengguna yang merupakan admin grup</string>
     <string name="feat_call_type_controller_title">Aktifkan pemilihan jenis panggilan</string>
@@ -225,7 +227,7 @@
     <string name="feat_bubble_colors_title">Ubah Warna Gelembung</string>
     <string name="feat_bubble_colors_desc">Ubah Warna Gelembung di Layar Percakapan</string>
     <string name="feat_custom_theme_title">CSS Tema Khusus</string>
-    <string name="feat_custom_theme_desc">Sesuaikan WhatsApp Anda menggunakan gaya CSS</string>
+    <string name="feat_custom_theme_desc">Ubah tampilan WhatsApp dengan aturan CSS sendiri.</string>
     <string name="feat_custom_time_format_title">Detik pada Stempel Waktu</string>
     <string name="feat_custom_time_format_desc">Tampilkan detik di samping stempel waktu apa pun di aplikasi WhatsApp</string>
     <string name="feat_custom_toolbar_title">Gaya Pengaturan Baru</string>
@@ -272,8 +274,8 @@
     <string name="feat_supported_versions_desc">Kelola versi &amp; wildcard WhatsApp dan WA Business yang terverifikasi</string>
     <string name="feat_bypass_version_check_title">Nonaktifkan Pemeriksaan Versi</string>
     <string name="feat_bypass_version_check_desc">Menonaktifkan pemeriksaan versi WhatsApp yang didukung</string>
-    <string name="feat_bootloader_spoofer_title">Spoofer Pemuat Boot</string>
-    <string name="feat_bootloader_spoofer_desc">Pengesahan boot terverifikasi palsu untuk pemeriksaan integritas WhatsApp</string>
+    <string name="feat_bootloader_spoofer_title">Keybox &amp; Bootloader</string>
+    <string name="feat_bootloader_spoofer_desc">Gunakan Keybox terkelola atau kustom untuk lolos pemeriksaan integritas WhatsApp</string>
     <string name="feat_license_verification_title">Verifikasi &amp; Aktivasi Lisensi</string>
     <string name="feat_license_verification_desc">Mengelola entri dan validasi kunci lisensi</string>
     <string name="feat_pro_features_unlock_title">Manajemen Fitur Pro</string>

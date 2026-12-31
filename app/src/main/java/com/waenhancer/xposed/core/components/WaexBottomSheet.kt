@@ -41,6 +41,7 @@ class WaexBottomSheet(private val context: Context) {
     private var titleText: CharSequence? = null
     private var topRightView: View? = null
     private var messageText: CharSequence? = null
+    private var positiveValidator: java.util.function.BooleanSupplier? = null
     private var positiveButtonText: CharSequence? = null
     private var positiveListener: DialogInterface.OnClickListener? = null
     private var negativeButtonText: CharSequence? = null
@@ -67,6 +68,11 @@ class WaexBottomSheet(private val context: Context) {
 
     fun setMessage(message: CharSequence?): WaexBottomSheet {
         this.messageText = message
+        return this
+    }
+
+    fun setPositiveValidator(validator: java.util.function.BooleanSupplier): WaexBottomSheet {
+        positiveValidator = validator
         return this
     }
 
@@ -417,6 +423,7 @@ class WaexBottomSheet(private val context: Context) {
             posBtn.isFocusable = true
             posBtn.setOnClickListener {
                 try {
+                    if (positiveValidator?.asBoolean == false) return@setOnClickListener
                     positiveListener?.onClick(dialog, DialogInterface.BUTTON_POSITIVE)
                 } catch (t: Throwable) {
                     XposedBridge.log("[WAEX] Error in positiveListener: ${t.message}")

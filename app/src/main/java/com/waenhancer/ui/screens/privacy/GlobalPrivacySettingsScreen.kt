@@ -96,6 +96,7 @@ import com.waenhancer.ui.navigation.LocalWaexPreferenceManager
 import com.waenhancer.ui.navigation.Screen
 import com.waenhancer.ui.screens.privacy.DeletedIndicatorPreferencePolicy
 import com.waenhancer.ui.screens.media.MediaQuickSettingPolicy
+import com.waenhancer.ui.screens.settings.ManualSeenTickPreferencePolicy
 
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -185,7 +186,8 @@ fun GlobalPrivacySettingsScreen(
         listOf(
             "always_online", "online_status_indicator", "freeze_last_seen", "freezelastseen",
             "ghostmode_enabled", "ghostmode", "ghostmode_t", "ghostmode_r", "typing_privacy",
-            "hide_read_receipts", "hideread_group", "blueonreply", "seentick", "hide_delivery_receipts", "hide_seen_receipts", "hideonceseen",
+            "typing_as_recording",
+            "hide_read_receipts", "hideread_group", "blueonreply", "seentick", "hide_delivery_receipts", "hide_seen_receipts", "hideonceseen", "seen_trace",
             "stealth_status_view", "autonext_status", "toast_viewed_status",
             "anti_view_once", "downloadviewonce", "download_view_once",
             "bypass_screenshot_restriction",
@@ -273,6 +275,20 @@ fun GlobalPrivacySettingsScreen(
         }
     }
 
+    fun saveSeenTickPlacement(nextPlacement: String) {
+        if (preferenceManager.putPublicString("seentick", nextPlacement)) {
+            seenTickPlacement = nextPlacement
+            settingsState["seentick"] = ManualSeenTickPreferencePolicy.isEnabled(nextPlacement)
+        } else {
+            // A failed commit may already have changed memory. Keep the last confirmed UI.
+            Toast.makeText(
+                context,
+                UiText.get(R.string.waex_ui_unable_to_save_setting, "Unable to save setting"),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     // The same setting also appears in Media. Refresh both display keys on return.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, preferenceManager) {
@@ -304,11 +320,13 @@ fun GlobalPrivacySettingsScreen(
             navController.navigateTo(Screen.CustomEmojis)
             return@update
         }
-        settingsState[key] = value
         if (key == "seentick") {
-            seenTickPlacement = if (value) "1" else "0"
-            preferenceManager.putString("seentick", seenTickPlacement)
-        } else if (key == "typearchive") {
+            val nextPlacement = ManualSeenTickPreferencePolicy.valueAfterExplicitToggle(value, seenTickPlacement)
+            saveSeenTickPlacement(nextPlacement)
+            return@update
+        }
+        settingsState[key] = value
+        if (key == "typearchive") {
             // typearchive is STRING in PreferenceSchema. Never first write
             // a transient Boolean under the same key and notify observers.
             preferenceManager.putString("typearchive", if (value) "1" else "0")
@@ -324,9 +342,7 @@ fun GlobalPrivacySettingsScreen(
         if (key == "hide_read_receipts" && !value) {
             settingsState["blueonreply"] = false
             preferenceManager.putBoolean("blueonreply", false)
-            settingsState["seentick"] = false
-            seenTickPlacement = "0"
-            preferenceManager.putString("seentick", "0")
+            saveSeenTickPlacement("0")
         }
     }
 
@@ -604,7 +620,8 @@ fun GlobalPrivacySettingsScreen(
                                     item.key == "blueonreply" ||
                                     item.key == "seentick" ||
                                     item.key == "hide_seen_receipts" ||
-                                    item.key == "hideonceseen"
+                                    item.key == "hideonceseen" ||
+                                    item.key == "seen_trace"
                                 )
                             val isHideReadEnabled = settingsState["hide_read_receipts"] ?: false
                             val isCustomEmojiKey = item.key == "custom_emojis" || item.key == "custom_emoji_enabled" || item.key == "disable_defemojis"
@@ -788,8 +805,7 @@ fun GlobalPrivacySettingsScreen(
                                                         .clip(RoundedCornerShape(8.dp))
                                                         .background(if (selected) colors.primary else Color.Transparent)
                                                         .clickable {
-                                                            seenTickPlacement = value
-                                                            preferenceManager.putString("seentick", value)
+                                                            saveSeenTickPlacement(value)
                                                         }
                                                         .padding(vertical = 8.dp),
                                                     contentAlignment = Alignment.Center

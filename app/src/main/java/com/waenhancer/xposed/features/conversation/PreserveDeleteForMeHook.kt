@@ -1,10 +1,12 @@
 package com.waenhancer.xposed.features.conversation
 
 import android.content.Context
+import android.content.DialogInterface
+import android.widget.CheckBox
 import android.content.SharedPreferences
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
-import android.net.Uri
+import com.waenhancer.xposed.bridge.client.HookProviderIpc
 import android.os.Bundle
 import android.os.SystemClock
 import com.waenhancer.xposed.core.BaseFeature
@@ -19,7 +21,14 @@ import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.io.File
 import java.lang.reflect.Method
 import java.lang.reflect.Field
+import java.util.Collections
+import java.util.IdentityHashMap
+import com.waenhancer.xposed.core.db.MessageStore
+import com.waenhancer.licensing.features.vault.VaultMedia
+import com.waenhancer.xposed.core.wa.WaMessage
+import java.lang.reflect.Modifier
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import org.luckypray.dexkit.DexKitBridge
 
 /**
@@ -41,9 +50,12 @@ class PreserveDeleteForMeHook(
     companion object {
         private const val TAG = "[WAEX:PreserveDeleteForMe]"
         private const val PREF_KEY = "preserve_delete_for_me"
-        private const val PROVIDER_URI = "content://com.waenhancer.hookprovider"
 
-        private val deleteForMeScope = ThreadLocal<Boolean>()
+        // A nested method invocation must not clear its caller's Delete-for-me scope.
+        // Track qualifying invocations by identity: Xposed calls afterHookedMethod even
+        // when that invocation's beforeHookedMethod decided not to enter the scope.
+        private val deleteForMeScope = ThreadLocal<MutableSet<XC_MethodHook.MethodHookParam>>()
+        private val queuedIds = ThreadLocal<MutableSet<String>>()
         private val preservationWarningLock = Any()
         private var lastPreservationWarningAtElapsed = -1L
         private const val PRESERVATION_WARNING_INTERVAL_MS = 30_000L
@@ -53,111 +65,161 @@ class PreserveDeleteForMeHook(
 
         /** Lets other database hooks distinguish a local Delete-for-me from a remote revoke. */
         @JvmStatic
-        fun isDeleteForMeInProgress(): Boolean = deleteForMeScope.get() == true
+        fun isDeleteForMeInProgress(): Boolean = deleteForMeScope.get()?.isNotEmpty() == true
+
+        private fun enterDeleteForMeScope(param: XC_MethodHook.MethodHookParam) {
+            val active = deleteForMeScope.get() ?: Collections.newSetFromMap(
+                IdentityHashMap<XC_MethodHook.MethodHookParam, Boolean>()
+            ).also(deleteForMeScope::set)
+            active.add(param)
+            if (queuedIds.get() == null) queuedIds.set(mutableSetOf())
+        }
+
+        private fun leaveDeleteForMeScope(param: XC_MethodHook.MethodHookParam) {
+            val active = deleteForMeScope.get() ?: return
+            if (active.remove(param) && active.isEmpty()) {
+                deleteForMeScope.remove()
+                queuedIds.remove()
+            }
+        }
+    }
+
+    private val failures = AtomicInteger()
+
+    private fun reportFailure(stage: String) {
+        val count = failures.incrementAndGet()
+        if (count == 1 || count % 50 == 0) XposedBridge.log("$TAG $stage (failures=$count)")
     }
 
     override fun hook() {
-        hookBytecodeDeleteForMe()
-        hookDatabaseDeleteForMe()
-    }
-
-    private fun hookBytecodeDeleteForMe() {
-        try {
-            val deleteMethod = resolveDeleteForMeMethod()
-            if (deleteMethod != null) {
-                XposedBridge.hookMethod(
-                    deleteMethod,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (!isEnabled(PREF_KEY, false)) return
-                            if (deleteMethod.name == "run") {
-                                // Multiplexed Runnables are shared by unrelated WhatsApp features.
-                                // Only enter the delete scope after resolving real message keys.
-                                if (!captureRunnableMessages(param.thisObject)) return
-                            }
-                            deleteForMeScope.set(true)
-                        }
-
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            deleteForMeScope.remove()
-                        }
-                    }
-                )
-            } else {
-                XposedBridge.log("$TAG Warning: DeleteForMe method not found via dexkit.")
-            }
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG Failed to install bytecode DeleteForMe hook: ${t.javaClass.simpleName}")
-        }
-    }
-
-    private fun hookDatabaseDeleteForMe() {
-        try {
-            XposedBridge.hookAllMethods(
-                SQLiteDatabase::class.java,
-                "delete",
-                object : XC_MethodHook() {
+        runCatching { WaMessage.init(context, classLoader) }.onFailure { reportFailure("message contract unavailable") }
+        val primary = resolveDeleteForMeMethod()
+        val methods = listOfNotNull(primary, resolveStoreDelete()).distinct()
+        val selectionAction = primary?.takeIf { it.name == "run" || it.name == "onClick" }
+        val installed = methods.filter { method ->
+            runCatching {
+                XposedBridge.hookMethod(method, object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         if (!isEnabled(PREF_KEY, false)) return
-                        if (!isDeleteForMeInProgress()) return
-
-                        val table = param.args.getOrNull(0) as? String ?: return
-                        if (table != "message") return
-
-                        val where = param.args.getOrNull(1) as? String ?: return
-                        val whereArgs = param.args.getOrNull(2) as? Array<*>
-
-                        val db = param.thisObject as? SQLiteDatabase ?: return
-
-                        try {
-                            val sqlArgs = whereArgs?.map { it?.toString() ?: "" }?.toTypedArray() ?: emptyArray()
-                            val querySql = "SELECT _id, key_id, chat_row_id, from_me, message_type, text_data, timestamp, sender_jid_row_id FROM message WHERE $where"
-
-                            var hadUnconfirmedMessage = false
-                            db.rawQuery(querySql, sqlArgs).use { cursor ->
-                                if (cursor != null && cursor.moveToFirst()) {
-                                    do {
-                                        val keyId = cursor.getString(1)
-                                        val chatRowId = cursor.getLong(2)
-                                        val fromMe = cursor.getInt(3) == 1
-                                        val msgType = cursor.getInt(4)
-                                        val textData = cursor.getString(5) ?: ""
-                                        val msgTs = cursor.getLong(6)
-                                        val senderJidRowId = if (cursor.columnCount > 7) cursor.getLong(7) else 0L
-
-                                        if (!keyId.isNullOrEmpty() && msgType != 15) {
-                                            val now = System.currentTimeMillis()
-                                            val chatJid = resolveChatJid(db, chatRowId)
-                                            val isGroup = chatJid.contains("@g.us")
-                                            val chatDisplayName = resolveChatDisplayName(context, db, chatRowId, chatJid)
-                                            val senderDisplayName = if (isGroup)
-                                                resolveSenderDisplayName(context, db, senderJidRowId, chatDisplayName)
-                                            else chatDisplayName
-
-                                            if (!dispatchToManagerApp(
-                                                jid = chatJid,
-                                                chatName = chatDisplayName,
-                                                senderName = senderDisplayName,
-                                                msgId = keyId,
-                                                text = textData,
-                                                timestamp = if (msgTs > 0) msgTs else now,
-                                                fromMe = fromMe,
-                                                isGroup = isGroup
-                                            )) hadUnconfirmedMessage = true
-                                        }
-                                    } while (cursor.moveToNext())
-                                }
+                        // A selection callback only qualifies when its selection matches actual rows.
+                        if (method == selectionAction) {
+                            val outer = isDeleteForMeInProgress()
+                            if (!outer) queuedIds.set(mutableSetOf())
+                            if (!captureRunnableMessages(param.thisObject)) {
+                                if (!outer) queuedIds.remove()
+                                return
                             }
-                            if (hadUnconfirmedMessage) warnPreservationUnconfirmed()
-                        } catch (t: Throwable) {
-                            XposedBridge.log("$TAG Error inspecting message before delete: ${t.javaClass.simpleName}")
+                            enterDeleteForMeScope(param)
+                        } else {
+                            enterDeleteForMeScope(param)
+                            val keys = param.args.flatMap { selection(it) }.distinctBy { it.id }
+                            if (keys.isNotEmpty()) captureKeys(keys)
                         }
                     }
-                }
-            )
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG Error installing DB Delete-For-Me hook: ${t.javaClass.simpleName}")
+
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        leaveDeleteForMeScope(param)
+                    }
+                })
+            }.onFailure { reportFailure("delete callback registration failed") }.isSuccess
         }
+        check(installed.isNotEmpty()) { "Delete for Me action not resolved on this WhatsApp build" }
+        val sqlHooks = listOf("delete", "execSQL").count { operation ->
+            runCatching { hookDatabaseDeleteForMe(operation) }.getOrDefault(false)
+        }
+        check(sqlHooks > 0 || selectionAction in installed) { "Delete for Me SQL hooks unavailable" }
+        XposedBridge.log("$TAG installed actions=${installed.size} sql=$sqlHooks")
+    }
+
+    // Only a confirmed local action may open this scope. Never archive unrelated cleanup,
+    // expiry, remote revokes or whole-table clears simply because they use the same database.
+    private val deleteSql = Regex(
+        """(?is)^\s*DELETE\s+FROM\s+(?:main\.)?(?:message|\x60message\x60|"message"|\[message])\s+WHERE\s+([^;]+);?\s*$"""
+    )
+
+    private fun hookDatabaseDeleteForMe(operation: String): Boolean =
+        XposedBridge.hookAllMethods(SQLiteDatabase::class.java, operation, object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                if (!isDeleteForMeInProgress() || !isEnabled(PREF_KEY, false)) return
+                val db = param.thisObject as? SQLiteDatabase ?: return
+                val first = param.args.firstOrNull() as? String ?: return
+                val where = if (operation == "delete") {
+                    if (!first.equals("message", true)) return
+                    param.args.getOrNull(1) as? String ?: return
+                } else deleteSql.matchEntire(first)?.groupValues?.get(1) ?: return
+                if (where.isBlank()) return
+                val bindings = param.args.getOrNull(if (operation == "delete") 2 else 1) as? Array<*>
+                val args = bindings?.map {
+                    if (it !is String && it !is Number) return
+                    it.toString()
+                }?.toTypedArray() ?: emptyArray()
+                try {
+                    if (File(db.path).canonicalFile != activeDatabase()?.canonicalFile) return
+                    db.rawQuery("SELECT ${projection(db)} FROM message WHERE $where", args).use { rows ->
+                        while (rows.moveToNext()) captureRow(db, rows, null)
+                    }
+                } catch (_: Throwable) { reportFailure("SQL capture failed") }
+            }
+        }).isNotEmpty()
+
+    private fun activeDatabase(): File? {
+        val account = MessageStore.findAccountDataDir(context)
+        // Never fall back from a secondary account to another account's msgstore.
+        if (account.parentFile?.name == "accounts") {
+            return File(account, "databases/msgstore.db").takeIf { it.isFile && it.canRead() }
+        }
+        return MessageStore.findMsgstoreDbFile(context)
+    }
+
+    private fun projection(db: SQLiteDatabase): String {
+        val columns = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info(message)", null).use { c ->
+            while (c.moveToNext()) columns.add(c.getString(1))
+        }
+        val text = if ("text_data" in columns) "text_data" else "NULL"
+        val sender = if ("sender_jid_row_id" in columns) "sender_jid_row_id" else "0"
+        return "_id,key_id,chat_row_id,from_me,message_type,$text,timestamp,$sender"
+    }
+
+    private fun captureRow(db: SQLiteDatabase, cursor: Cursor, key: SelectedMessageKey?): Boolean {
+        val id = cursor.getString(1)?.takeIf { it.isNotBlank() } ?: return false
+        if (cursor.getInt(4) == 15) return false
+        if (queuedIds.get()?.contains(id) == true) return true
+        val chatRowId = cursor.getLong(2)
+        val fromMe = cursor.getInt(3) == 1
+        val raw = resolveChatJid(db, chatRowId)
+        val jid = raw.takeIf { '@' in it } ?: key?.chatJid?.takeIf { '@' in it } ?: raw
+        if (jid == "status@broadcast") return false
+        val group = jid.endsWith("@g.us")
+        val chat = resolveChatDisplayName(context, db, chatRowId, jid)
+        val sender = when {
+            fromMe -> "You"
+            group -> resolveSenderDisplayName(context, db, cursor.getLong(7), chat)
+            else -> chat
+        }
+        val originalText = cursor.getString(5).orEmpty()
+        val text = originalText.ifBlank {
+            when (cursor.getInt(4)) {
+                1 -> "[Photo]"
+                2 -> "[Audio]"
+                3 -> "[Video]"
+                9 -> "[Document]"
+                13 -> "[GIF]"
+                20 -> "[Sticker]"
+                81 -> "[Video note]"
+                else -> originalText
+            }
+        }
+        val attachment = VaultMedia.capture(context, prefs, db, cursor.getLong(0), cursor.getInt(4))
+        val queued = if (attachment == null) {
+            dispatchToManagerApp(jid, chat, sender, id, text, cursor.getLong(6), fromMe, group)
+        } else {
+            dispatchToManagerApp(jid, chat, sender, id, text, cursor.getLong(6), fromMe, group, attachment)
+        }
+        if (queued) {
+            queuedIds.get()?.add(id)
+        } else warnPreservationUnconfirmed()
+        return true
     }
 
     private fun resolveChatJid(db: SQLiteDatabase, chatRowId: Long): String {
@@ -247,7 +309,7 @@ class PreserveDeleteForMeHook(
 
         // 2. Query wa.db (wa_contacts table)
         try {
-            val waDbFile = File(ctx.filesDir.parentFile, "databases/wa.db")
+            val waDbFile = File(File(msgstoreDb.path).parentFile, "wa.db")
             if (waDbFile.exists()) {
                 SQLiteDatabase.openDatabase(waDbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { waDb ->
                     val querySql = "SELECT display_name, wa_name, sort_name, number FROM wa_contacts WHERE jid = ? OR jid = ? OR number = ? OR number = ? OR number LIKE ?"
@@ -278,7 +340,7 @@ class PreserveDeleteForMeHook(
 
         // 3. Check verified business names in wa.db
         try {
-            val waDbFile = File(ctx.filesDir.parentFile, "databases/wa.db")
+            val waDbFile = File(File(msgstoreDb.path).parentFile, "wa.db")
             if (waDbFile.exists()) {
                 SQLiteDatabase.openDatabase(waDbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { waDb ->
                     waDb.rawQuery("SELECT verified_name FROM wa_vnames WHERE jid = ? OR jid = ?", arrayOf(rawJid, resolvedPhoneJid ?: "")).use { cursor ->
@@ -316,6 +378,11 @@ class PreserveDeleteForMeHook(
     }
 
     private fun dispatchToManagerApp(
+        jid: String, chatName: String, senderName: String, msgId: String,
+        text: String, timestamp: Long, fromMe: Boolean, isGroup: Boolean
+    ): Boolean = dispatchToManagerApp(jid, chatName, senderName, msgId, text, timestamp, fromMe, isGroup, null)
+
+    private fun dispatchToManagerApp(
         jid: String,
         chatName: String,
         senderName: String,
@@ -323,7 +390,8 @@ class PreserveDeleteForMeHook(
         text: String,
         timestamp: Long,
         fromMe: Boolean,
-        isGroup: Boolean
+        isGroup: Boolean,
+        attachment: VaultMedia.Pending?
     ): Boolean {
         return try {
             val bundle = Bundle().apply {
@@ -335,73 +403,80 @@ class PreserveDeleteForMeHook(
                 putLong("timestamp", timestamp)
                 putBoolean("fromMe", fromMe)
                 putBoolean("isGroup", isGroup)
+                attachment?.attach(this)
             }
             // This runs inside WhatsApp's delete path. Do not wait for the manager process or its
             // SQLite write; all metadata needed for preservation is already in the bundle.
             preservationExecutor.execute {
                 try {
-                    val acknowledgement = context.contentResolver.call(
-                        Uri.parse(PROVIDER_URI),
-                        "record_preserved_message",
-                        null,
-                        bundle
-                    )
-                    // The enqueue result only acknowledges scheduling. The manager's
-                    // explicit persistence acknowledgement must be checked on this worker,
-                    // without blocking WhatsApp's original Delete-for-me callback.
-                    if (acknowledgement?.getBoolean("success", false) != true) {
-                        warnPreservationUnconfirmed()
+                    for (attempt in 0..2) {
+                        val response = try {
+                            HookProviderIpc.call(context, "record_preserved_message", null, bundle)
+                        } catch (_: HookProviderIpc.ProviderUnavailableException) {
+                            if (attempt == 2) break
+                            SystemClock.sleep(100L shl attempt)
+                            continue
+                        } catch (_: Throwable) { null }
+                        if (response?.getBoolean("success", false) == true) {
+                            if (attachment != null && !attachment.confirmed(response))
+                                reportFailure("attachment not confirmed")
+                            return@execute
+                        }
+                        // An ambiguous response may be a committed write from an older manager.
+                        if (response?.containsKey("success") != true || attempt == 2) break
+                        SystemClock.sleep(100L shl attempt)
                     }
-                } catch (_: Throwable) {
-                    // Do not log private message content, message IDs or transport errors.
                     warnPreservationUnconfirmed()
-                }
+                } finally { attachment?.close() }
             }
             true
         } catch (_: Throwable) {
+            attachment?.close()
             false
         }
     }
 
-    private fun resolveDeleteForMeMethod(): Method? {
-        return try {
-            DexSearchEngine.getInstance().findMethodWithCache(
-                context,
-                classLoader,
-                "waex_delete_for_me_method_v7",
-                { bridge, loader ->
-                    resolveCurrentDeleteForMeRunnable(bridge, loader) ?: bridge.findMethod(
-                        FindMethod.create().matcher(
-                            MethodMatcher.create().addUsingString(
-                                "CoreMessageStore/deleteMessageForMe",
-                                StringMatchType.Contains
-                            )
-                        )
-                    ).firstOrNull()?.getMethodInstance(loader)?.takeIf {
-                        it.name != "run" || it.parameterTypes.isNotEmpty()
-                    } ?: bridge.findMethod(
-                        FindMethod.create().matcher(
-                            MethodMatcher.create().addUsingString(
-                                "msgstore/delete-for-me",
-                                StringMatchType.Contains
-                            )
-                        )
-                    ).firstOrNull()?.getMethodInstance(loader)?.takeIf {
-                        it.name != "run" || it.parameterTypes.isNotEmpty()
-                    }
-                }
-            )
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG Exception while searching DeleteForMe method: ${t.javaClass.simpleName}")
-            null
+    private fun resolveDeleteForMeMethod(): Method? = runCatching {
+        DexSearchEngine.getInstance().findMethodWithCache(context, classLoader,
+            "waex_delete_for_me_method_v8") { bridge, loader ->
+            runCatching { resolveCurrentDeleteForMeRunnable(bridge, loader) }
+                .onFailure { reportFailure("delete worker lookup failed") }
+                .getOrNull() ?: resolveLocalDeleteClick(bridge, loader)
         }
+    }.getOrNull()
+
+    // Some builds inline or wrap the worker. Both delete buttons write this preference,
+    // but only the local listener captures the live checkbox alongside the selection.
+    private fun resolveLocalDeleteClick(bridge: DexKitBridge, loader: ClassLoader): Method? =
+        bridge.findMethod(FindMethod.create().matcher(
+            MethodMatcher.create().addUsingString("pref_delete_media", StringMatchType.Equals)
+        )).filter {
+            it.name == "onClick" && it.paramTypeNames == listOf("android.content.DialogInterface", "int") &&
+                it.returnTypeName == "void"
+        }.mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() }
+            .filter(::isLocalDeleteListener)
+            .distinct().singleOrNull()
+
+    private fun isLocalDeleteListener(method: Method): Boolean {
+        val owner = method.declaringClass
+        if (!DialogInterface.OnClickListener::class.java.isAssignableFrom(owner)) return false
+        val fields = owner.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }
+        return fields.any { CheckBox::class.java.isAssignableFrom(it.type) } &&
+            fields.count { Collection::class.java.isAssignableFrom(it.type) } == 1
     }
 
-    /**
-     * Resolve the local-delete Runnable from WhatsApp's stable semantic and interface graph rather
-     * than obfuscated names, synthetic switch values, or constructor arity:
-     * message-key helper string -> dialog builder(Set) -> positive listener -> Runnable -> run().
-     */
+    // This entry point can be called on a different worker than the dialog Runnable.
+    private fun resolveStoreDelete(): Method? = runCatching {
+        DexSearchEngine.getInstance().findMethodWithCache(context, classLoader,
+            "waex_local_store_delete_v1") { bridge, loader ->
+            listOf("CoreMessageStore/deleteMessageForMe", "msgstore/delete-for-me").firstNotNullOfOrNull { anchor ->
+                bridge.findMethod(FindMethod.create().matcher(
+                    MethodMatcher.create().addUsingString(anchor, StringMatchType.Contains)
+                )).filter { it.isMethod && it.name != "run" }.singleOrNull()?.getMethodInstance(loader)
+            }
+        }
+    }.getOrNull()
+
     private fun resolveCurrentDeleteForMeRunnable(
         bridge: DexKitBridge,
         loader: ClassLoader
@@ -414,118 +489,84 @@ class PreserveDeleteForMeHook(
                 )
             )
         )
-        val deleteDialogAnchor = deleteDialogAnchors.firstOrNull() ?: return null
-
-        val dialogBuilders = deleteDialogAnchor.declaredClass?.methods?.filter { method ->
-            val params = method.paramTypeNames
-            "java.util.Set" in params && "boolean" in params && params.size >= 6
-        }.orEmpty()
-        val dialogBuilder = dialogBuilders.firstOrNull() ?: return null
-
-        val deleteListenerConstructor = dialogBuilder.invokes.firstOrNull { invoked ->
-            if (!invoked.isConstructor) return@firstOrNull false
-            val params = invoked.paramTypeNames
-            if (params.firstOrNull() != "android.widget.CheckBox" ||
-                "java.util.Set" !in params) return@firstOrNull false
-            val declaredClass = invoked.declaredClass ?: return@firstOrNull false
-            declaredClass.interfaces.any {
-                it.name == "android.content.DialogInterface\$OnClickListener"
+        val listeners = deleteDialogAnchors.flatMap { it.declaredClass?.methods.orEmpty() }
+            .filter { builder ->
+                val types = builder.paramTypeNames
+                types.any(::selectionType) && "boolean" in types && types.size >= 4
+            }.flatMap { it.invokes }
+            .filter { ctor ->
+                ctor.isConstructor && ctor.paramTypeNames.any(::selectionType) &&
+                    ctor.declaredClass?.interfaces?.any {
+                        it.name == "android.content.DialogInterface\$OnClickListener"
+                    } == true
             }
-        } ?: return null
-
-        val deleteListenerClass = deleteListenerConstructor.declaredClass ?: return null
-        val onClick = deleteListenerClass.methods.firstOrNull { method ->
-            method.name == "onClick" &&
-                method.paramTypeNames == listOf("android.content.DialogInterface", "int") &&
-                method.returnTypeName == "void"
-        } ?: return null
-
-        // Supports older WhatsApp ("int", "boolean") and newer versions (boxed "java.lang.Integer", "boolean")
-        val deleteRunnableConstructor = onClick.invokes.firstOrNull { invoked ->
-            if (!invoked.isConstructor) return@firstOrNull false
-            val declaredClass = invoked.declaredClass ?: return@firstOrNull false
-            declaredClass.interfaces.any { it.name == "java.lang.Runnable" }
-        } ?: return null
-
-        val deleteRunnableClass = deleteRunnableConstructor.declaredClass ?: return null
-        return deleteRunnableClass.methods.firstOrNull { method ->
-            method.name == "run" && method.paramCount == 0 && method.returnTypeName == "void"
-        }?.getMethodInstance(loader)
+        // Some layouts omit the media checkbox. Accept only an unambiguous listener there.
+        val confirmed = listeners.filter { "android.widget.CheckBox" in it.paramTypeNames }.ifEmpty {
+            listeners.takeIf { list -> list.map { it.className }.distinct().size == 1 }.orEmpty()
+        }
+        val candidates = confirmed.flatMap { it.declaredClass?.methods.orEmpty() }
+            .filter { it.name == "onClick" && it.paramTypeNames == listOf("android.content.DialogInterface", "int") }
+            .flatMap { it.invokes }
+            .filter { it.isConstructor && it.declaredClass?.interfaces?.any { iface ->
+                iface.name == "java.lang.Runnable"
+            } == true }
+        val selected = candidates.filter { it.paramTypeNames.any(::selectionType) }.ifEmpty {
+            if (confirmed.any { "android.widget.CheckBox" in it.paramTypeNames }) candidates else emptyList()
+        }
+        return selected.flatMap { it.declaredClass?.methods.orEmpty() }
+            .filter { it.name == "run" && it.paramCount == 0 && it.returnTypeName == "void" }
+            .mapNotNull { runCatching { it.getMethodInstance(loader) }.getOrNull() }
+            .distinct().singleOrNull()
     }
 
-    /**
-     * Current WhatsApp versions delete through an internal message-store API and may never call
-     * SQLiteDatabase.delete(). The Delete-for-me Runnable still owns the selected message Set, so
-     * copy those rows to the WAEX vault before allowing the Runnable to continue.
-     */
+    private fun selectionType(name: String) = name in setOf(
+        "java.util.Set", "java.util.List", "java.util.Collection", "java.util.HashSet", "java.util.ArrayList"
+    )
+
+    private fun selection(value: Any?): List<SelectedMessageKey> = when (value) {
+        is Collection<*> -> value.mapNotNull(::extractMessageKey)
+        is Array<*> -> value.mapNotNull(::extractMessageKey)
+        else -> listOfNotNull(value?.takeIf { WaMessage.key(it) != null }?.let(::extractMessageKey))
+    }
+
     private fun captureRunnableMessages(instance: Any?): Boolean {
         if (instance == null) return false
-        try {
-            val messageSets = HostFields.declared(instance.javaClass).asSequence()
-                .filterNot { it.type.isPrimitive }
-                .mapNotNull { field ->
-                    field.isAccessible = true
-                    field.get(instance) as? Set<*>
-                }
-                .toList()
-            if (messageSets.isEmpty()) return false
-
-            val keys = messageSets.flatten().mapNotNull(::extractMessageKey).distinctBy { it.id }
-            if (keys.isEmpty()) {
-                XposedBridge.log("$TAG Warning: selected message keys were not resolved")
-                return false
-            }
-
-            val dbFile = context.getDatabasePath("msgstore.db")
-            if (!dbFile.exists()) {
-                XposedBridge.log("$TAG Warning: msgstore.db was not found")
-                return false
-            }
-
-            var recognized = 0
-            var confirmed = 0
-            SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-                keys.forEach { key ->
-                    db.rawQuery(
-                        "SELECT _id, key_id, chat_row_id, from_me, message_type, text_data, " +
-                            "timestamp, sender_jid_row_id FROM message WHERE key_id = ? LIMIT 1",
-                        arrayOf(key.id)
-                    ).use { cursor ->
-                        if (!cursor.moveToFirst() || cursor.getInt(4) == 15) return@use
-                        val chatRowId = cursor.getLong(2)
-                        val fromMe = cursor.getInt(3) == 1
-                        val chatJid = resolveChatJid(db, chatRowId).ifBlank { key.chatJid }
-                        val isGroup = chatJid.contains("@g.us")
-                        val chatName = resolveChatDisplayName(context, db, chatRowId, chatJid)
-                        val senderName = if (isGroup) {
-                            resolveSenderDisplayName(context, db, cursor.getLong(7), chatName)
-                        } else if (fromMe) {
-                            "You"
-                        } else {
-                            chatName
-                        }
-                        if (dispatchToManagerApp(
-                            jid = chatJid,
-                            chatName = chatName,
-                            senderName = senderName,
-                            msgId = cursor.getString(1) ?: key.id,
-                            text = cursor.getString(5) ?: "",
-                            timestamp = cursor.getLong(6),
-                            fromMe = fromMe,
-                            isGroup = isGroup
-                        )) confirmed++
-                        recognized++
-                    }
-                }
-            }
-            if (confirmed < recognized) warnPreservationUnconfirmed()
-            // This return value identifies a local selection for AntiRevoke's
-            // scope. Storage availability must not change the original delete.
-            return recognized > 0
-        } catch (t: Throwable) {
-            XposedBridge.log("$TAG Error copying selected messages: ${t.javaClass.simpleName}")
-            return false
+        return try {
+            val keys = allInstanceFields(instance.javaClass)
+                .filterNot { Modifier.isStatic(it.modifiers) || it.type.isPrimitive }
+                .mapNotNull { runCatching { it.get(instance) }.getOrNull() }
+                .filter { it is Collection<*> || it is Array<*> }
+                .flatMap { selection(it).asSequence() }
+                .distinctBy { it.id }.toList()
+            if (keys.isEmpty()) return false
+            captureKeys(keys)
+        } catch (_: Throwable) {
+            reportFailure("selection unavailable")
+            false
         }
+    }
+
+    private fun captureKeys(keys: List<SelectedMessageKey>): Boolean {
+        var recognized = 0
+        try {
+            val file = activeDatabase() ?: run {
+                reportFailure("active msgstore unavailable")
+                return false
+            }
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                val columns = projection(db)
+                for (key in keys) {
+                    try {
+                        db.rawQuery("SELECT $columns FROM message WHERE key_id = ? LIMIT 1",
+                            arrayOf(key.id)).use { c ->
+                            if (c.moveToFirst() && captureRow(db, c, key)) recognized++
+                        }
+                    } catch (_: Throwable) { reportFailure("selected row unavailable") }
+                }
+            }
+        } catch (_: Throwable) { reportFailure("selected message lookup failed") }
+        if (recognized < keys.size) reportFailure("incomplete selection")
+        return recognized > 0
     }
 
     private data class SelectedMessageKey(
@@ -536,18 +577,14 @@ class PreserveDeleteForMeHook(
     private fun extractMessageKey(message: Any?): SelectedMessageKey? {
         if (message == null) return null
         return try {
-            val methodKey = message.javaClass.methods.firstOrNull {
-                it.name == "Atl" && it.parameterTypes.isEmpty()
-            }?.invoke(message)
-            val key = methodKey ?: allInstanceFields(message.javaClass)
-                .filterNot { it.type.isPrimitive || it.type == String::class.java }
-                .mapNotNull { field ->
-                    field.isAccessible = true
-                    field.get(message)
-                }
-                .firstOrNull(::looksLikeMessageKey)
-                ?: return null
-            val fields = HostFields.declared(key.javaClass).onEach { it.isAccessible = true }
+            WaMessage.id(message)?.takeIf { it.isNotBlank() }?.let {
+                return SelectedMessageKey(it, WaMessage.remoteJid(message).orEmpty())
+            }
+            val key = if (looksLikeMessageKey(message)) message else allInstanceFields(message.javaClass)
+                .filterNot { Modifier.isStatic(it.modifiers) || it.type.isPrimitive || it.type == String::class.java }
+                .mapNotNull { field -> runCatching { field.get(message) }.getOrNull() }
+                .firstOrNull(::looksLikeMessageKey) ?: return null
+            val fields = HostFields.declared(key.javaClass).filterNot { Modifier.isStatic(it.modifiers) }
             val id = fields.singleOrNull { it.type == String::class.java }
                 ?.get(key) as? String ?: return null
             val jid = fields.firstOrNull {
@@ -568,7 +605,7 @@ class PreserveDeleteForMeHook(
     }
 
     private fun looksLikeMessageKey(candidate: Any): Boolean {
-        val fields = HostFields.declared(candidate.javaClass)
+        val fields = HostFields.declared(candidate.javaClass).filterNot { Modifier.isStatic(it.modifiers) }
         return fields.count { it.type == String::class.java } == 1 &&
             fields.count { it.type == Boolean::class.javaPrimitiveType } == 1 &&
             fields.any { !it.type.isPrimitive && it.type != String::class.java }

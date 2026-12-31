@@ -89,7 +89,7 @@
     <string name="title_tasker_guide">Guia de integração do Tasker</string>
     <string name="title_tasker_history">Histórico de Execução do Tasker</string>
     <string name="title_audio_ai_summary">Resumo de áudio e IA</string>
-    <string name="title_bootloader_spoofer">Spoofer do bootloader</string>
+    <string name="title_bootloader_spoofer">Keybox &amp; Bootloader</string>
     <string name="title_system_health">Saúde do Sistema</string>
     <string name="title_changelog">Registro de alterações</string>
     <string name="title_per_contact_privacy">Privacidade por contato</string>
@@ -100,6 +100,8 @@
     <string name="feat_freezelastseen_desc">O horário do seu visto por último ficará congelado</string>
     <string name="feat_ghostmode_t_title">Ocultar digitação</string>
     <string name="feat_ghostmode_t_desc">Os usuários não conseguem ver que você está digitando</string>
+    <string name="feat_typing_as_recording_title">Mostrar gravação ao digitar</string>
+    <string name="feat_typing_as_recording_desc">Ao digitar, os outros veem “gravando áudio…”. Ocultar digitação e o modo fantasma têm prioridade.</string>
     <string name="feat_ghostmode_r_title">Ocultar gravação de áudio</string>
     <string name="feat_ghostmode_r_desc">Os usuários não conseguem ver que você está gravando áudio</string>
     <string name="feat_stealth_status_view_title">Ocultar visualização de status</string>
@@ -135,11 +137,11 @@
     <string name="feat_hide_chats_title">Ocultar bate-papos bloqueados</string>
     <string name="feat_hide_chats_desc">Oculte bate-papos bloqueados e escolha como abri-los</string>
     <string name="feat_custom_privacy_title">Privacidade personalizada por contato</string>
-    <string name="feat_custom_privacy_desc">Ative o botão de privacidade personalizado na tela de informações de contato</string>
+    <string name="feat_custom_privacy_desc">Adicione um atalho de privacidade à ficha de cada contato.</string>
     <string name="feat_call_privacy_title">Bloquear chamadas</string>
     <string name="feat_call_privacy_desc">Bloquear chamadas do WhatsApp com base no tipo de privacidade</string>
     <string name="feat_autonext_status_title">Desativar status de salto automático</string>
-    <string name="feat_autonext_status_desc">Impede que o status atual avance automaticamente para o próximo</string>
+    <string name="feat_autonext_status_desc">Mantenha o status atual na tela até você escolher o próximo.</string>
     <string name="feat_toast_viewed_status_title">Mostrar brinde ao visualizar seu status</string>
     <string name="feat_toast_viewed_status_desc">Mostra um brinde se alguém visualizar seu status</string>
     <string name="feat_antidisappearing_title">Mensagens anti-desaparecimento</string>
@@ -197,7 +199,7 @@
     <string name="feat_call_type_controller_title">Habilitar seleção do tipo de chamada</string>
     <string name="feat_call_type_controller_desc">Mostrar uma opção para selecionar se deseja uma chamada via telefone ou WhatsApp</string>
     <string name="feat_status_text_composer_title">Cores personalizadas para status de texto</string>
-    <string name="feat_status_text_composer_desc">Pressione e segure o seletor de cores no status para personalizá-lo</string>
+    <string name="feat_status_text_composer_desc">Mantenha a paleta pressionada para escolher a cor de fundo do status de texto.</string>
     <string name="feat_status_downloader_title">Baixar e compartilhar status</string>
     <string name="feat_status_downloader_desc">Mostra dois botões para compartilhar e baixar status</string>
     <string name="feat_media_upload_quality_title">Imagens e vídeos com qualidade original</string>
@@ -272,8 +274,8 @@
     <string name="feat_supported_versions_desc">Gerenciar versões verificadas do WhatsApp e WA Business e curingas</string>
     <string name="feat_bypass_version_check_title">Desativar verificação de versão</string>
     <string name="feat_bypass_version_check_desc">Desativa a verificação de versão suportada do WhatsApp</string>
-    <string name="feat_bootloader_spoofer_title">Spoofer do bootloader</string>
-    <string name="feat_bootloader_spoofer_desc">Atestado de inicialização verificado falsificado para verificações de integridade do WhatsApp</string>
+    <string name="feat_bootloader_spoofer_title">Keybox &amp; Bootloader</string>
+    <string name="feat_bootloader_spoofer_desc">Use uma keybox gerenciada ou personalizada para passar nas verificações de integridade do WhatsApp</string>
     <string name="feat_license_verification_title">Verificação e ativação de licença</string>
     <string name="feat_license_verification_desc">Gerencia a entrada e validação da chave de licença</string>
     <string name="feat_pro_features_unlock_title">Gerenciamento de recursos profissionais</string>

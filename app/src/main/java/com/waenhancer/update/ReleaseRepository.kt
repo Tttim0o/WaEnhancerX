@@ -59,20 +59,27 @@ data class WaexRelease(
 }
 
 object ReleaseRepository {
+    private const val PROJECT_REPOSITORY = "WaEnhancerX/WaEnhancer"
+    private const val MODULE_REPOSITORY = "Xposed-Modules-Repo/com.waenhancer"
+
     /** Repositories whose release assets and pages may be trusted. */
-    internal val ALLOWED_REPOSITORIES = listOf("WaEnhancerX/WaEnhancerX", "Xposed-Modules-Repo/com.waenhancer")
+    internal val ALLOWED_REPOSITORIES = listOf(
+        PROJECT_REPOSITORY,
+        "WaEnhancerX/WaEnhancerX", // Release metadata cached before the rename.
+        MODULE_REPOSITORY,
+    )
 
     /**
      * Repository serving each channel through the GitHub Releases API fallback: stable and beta
-     * live in the Xposed module repository, nightly only in WaEnhancerX/WaEnhancerX.
+     * live in the Xposed module repository and nightly lives in the project repository.
      */
     internal val CHANNEL_REPOSITORIES = mapOf(
-        UpdateChannel.STABLE to "Xposed-Modules-Repo/com.waenhancer",
-        UpdateChannel.BETA to "Xposed-Modules-Repo/com.waenhancer",
-        UpdateChannel.NIGHTLY to "WaEnhancerX/WaEnhancerX",
+        UpdateChannel.STABLE to MODULE_REPOSITORY,
+        UpdateChannel.BETA to MODULE_REPOSITORY,
+        UpdateChannel.NIGHTLY to PROJECT_REPOSITORY,
     )
-    internal const val INDEX_BASE_URL = "https://raw.githubusercontent.com/WaEnhancerX/WaEnhancerX/release-index/"
-    const val RELEASES_URL = "https://github.com/WaEnhancerX/WaEnhancerX/releases"
+    internal const val INDEX_BASE_URL = "https://raw.githubusercontent.com/$PROJECT_REPOSITORY/release-index/"
+    const val RELEASES_URL = "https://github.com/$PROJECT_REPOSITORY/releases"
     private const val CACHE_TTL_MS = 3600_000L
     private const val API_MAX_PAGES = 3
     private const val API_WANTED_MATCHES = 30
@@ -259,7 +266,16 @@ object ReleaseRepository {
     /** Version code of a version name on the channel scale; 0 when the name is invalid. */
     fun versionCode(version: String): Long = UpdateChannel.versionCodeOf(version) ?: 0L
 
-    internal fun versionCodeFromTag(tagName: String): Long = versionCode(versionFromTag(tagName))
+    internal fun versionCodeFromTag(tagName: String): Long {
+        val legacyCode = versionCode(versionFromTag(tagName))
+        if (legacyCode == 0L) return 0L
+        val tag = tagName.trim().removePrefix("debug-")
+        val prefix = tag.substringBefore('-', missingDelimiterValue = "")
+        // New release tags carry the APK's actual monotonic versionCode. Older semantic-only
+        // tags remain supported through the legacy name-derived formula.
+        val recorded = prefix.toLongOrNull()?.takeIf { it in legacyCode..2_100_000_000L }
+        return recorded ?: legacyCode
+    }
 
     fun versionFromTag(tagName: String): String {
         val tag = tagName.trim().removePrefix("debug-")

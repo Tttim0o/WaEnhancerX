@@ -8,7 +8,10 @@ version and counter; the version code is computed by version.py's formula.
 Base version: the current base, unless that base already has a stable release tag, in which
 case it moves to the next patch (the patch rolls over at 9: 2.0.9 -> 2.1.0, 2.9.9 -> 3.0.0).
 Counter (beta, nightly): one above the highest counter already tagged or recorded for that
-channel and base.
+channel and base. The Android versionCode is then kept globally monotonic: a new release
+always exceeds every versionCode recoverable from an existing release tag. This prevents a
+nightly published after beta, or a later beta published after nightly, from being treated as
+a downgrade by Android.
 
 Usage: next_version.py --channel beta --sha <commit> [--properties gradle.properties]
                        [--tags-file FILE | tags are read from `git tag`] [--write]
@@ -66,7 +69,31 @@ def scan_tags(tags):
     return stable, beta, nightly
 
 
-def next_version(channel, current_name, tags, sha=None):
+def release_code(tag):
+    """Return the code recorded by a numeric tag, or the legacy code for old semantic tags."""
+    value = tag.strip()
+    if not TAG_RE.fullmatch(value):
+        return None
+    prefix, _, _ = value.partition("-")
+    if prefix.isascii() and prefix.isdecimal():
+        return int(prefix)
+    try:
+        version_name = value.removeprefix("v")
+        base, beta_counter, nightly_counter = parse_name(version_name)
+        channel = "stable"
+        counter = None
+        if beta_counter is not None:
+            channel, counter = "beta", beta_counter
+        elif nightly_counter is not None:
+            channel, counter = "nightly", nightly_counter
+        code, _ = version.compute(channel, ".".join(map(str, base)), counter,
+                                  "0123456" if channel == "nightly" else None)
+        return code
+    except (ValueError, version.VersionError):
+        return None
+
+
+def next_version(channel, current_name, tags, sha=None, current_code=0):
     """Return (version_code, version_name, base_version)."""
     base, cur_beta, cur_nightly = parse_name(current_name)
     stable, beta, nightly = scan_tags(tags)
@@ -84,6 +111,10 @@ def next_version(channel, current_name, tags, sha=None):
             recorded = 0
         counter = max(seen, recorded) + 1
     code, name = version.compute(channel, base_text, counter, sha)
+    prior_codes = [value for value in (release_code(tag) for tag in tags) if value is not None]
+    code = max(code, max([current_code, *prior_codes]) + 1)
+    if code > version.MAX_VERSION_CODE:
+        raise version.VersionError(f"versionCode {code} exceeds Android limit {version.MAX_VERSION_CODE}")
     return code, name, base_text
 
 
@@ -116,7 +147,12 @@ def main(argv=None):
             tags = Path(args.tags_file).read_text(encoding="utf-8").split()
         else:
             tags = subprocess.run(["git", "tag"], capture_output=True, text=True, check=True).stdout.split()
-        code, name, base = next_version(args.channel, read_name(args.properties), tags, args.sha)
+        recorded_code = re.search(r"(?m)^VERSION_CODE=(\d+)\s*$",
+                                  Path(args.properties).read_text(encoding="utf-8"))
+        if not recorded_code:
+            raise version.VersionError("valid VERSION_CODE missing from gradle.properties")
+        code, name, base = next_version(args.channel, read_name(args.properties), tags, args.sha,
+                                        current_code=int(recorded_code[1]))
         if args.write:
             write_properties(args.properties, code, name)
     except (version.VersionError, subprocess.CalledProcessError, OSError) as error:

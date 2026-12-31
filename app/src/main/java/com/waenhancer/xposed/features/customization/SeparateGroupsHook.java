@@ -17,6 +17,7 @@ import androidx.fragment.app.Fragment;
 
 import com.waenhancer.xposed.core.BaseFeature;
 import com.waenhancer.xposed.core.db.MessageStore;
+import com.waenhancer.xposed.core.wa.WaJid;
 import com.waenhancer.xposed.core.devkit.DexSearchEngine;
 
 import org.luckypray.dexkit.query.FindClass;
@@ -118,6 +119,7 @@ public final class SeparateGroupsHook extends BaseFeature {
         hookTabList(tabList);
         hookFragments(getTab, conversations);
         hookTabName(getTab);
+        observeUnread(engine);
         hookTabIcon(engine);
         hookUnreadBadges(engine);
 
@@ -329,9 +331,53 @@ public final class SeparateGroupsHook extends BaseFeature {
         return null;
     }
 
+    private static volatile UnreadCounts nativeCounts;
+
+    private void observeUnread(DexSearchEngine engine) {
+        try {
+            Method unread = engine.findMethodWithCache(context, classLoader, "groups.native_unread.v1",
+                    (bridge, loader) -> {
+                        var matches = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                                .paramCount(0).returnType(java.util.HashSet.class)
+                                .addCaller(MethodMatcher.create().name("handleMessage")
+                                        .addUsingString("last_seen_community_activity"))));
+                        return matches.size() == 1 ? matches.get(0).getMethodInstance(loader) : null;
+                    });
+            if (unread == null) return;
+            XposedBridge.hookMethod(unread, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    nativeCounts = null;
+                    if (!(p.getResult() instanceof java.util.Set<?> ids)) return;
+                    int chats = 0, groups = 0;
+                    for (Object id : ids) {
+                        String raw = WaJid.raw(id);
+                        if (raw == null) return;
+                        if (WaJid.isStatus(raw) || WaJid.isNewsletter(raw)) continue;
+                        if (WaJid.isGroup(raw) || raw.endsWith("@broadcast")) groups++;
+                        else if (WaJid.isPhone(raw) || WaJid.isLid(raw)) chats++;
+                    }
+                    nativeCounts = new UnreadCounts(chats, groups);
+                    refreshBadges();
+                }
+            });
+        } catch (Throwable error) { HookErrors.swallowed("SeparateGroupsHook", error); }
+    }
+
     private void hookTabName(Method getTab) {
         try {
-            for (Method method : getTab.getDeclaringClass().getDeclaredMethods()) {
+            Method title = DexSearchEngine.getInstance().findMethodWithCache(context, classLoader,
+                    "groups.tab_title.v2", (bridge, loader) -> {
+                        var candidates = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                                .returnType(String.class).paramTypes(int.class)
+                                .addUsingNumber(200).addUsingNumber(300).addUsingNumber(400)
+                                .declaredClass(ClassMatcher.create().addUsingString("TabsPagerAdapter/getItem position="))));
+                        if (candidates.size() == 1) return candidates.get(0).getMethodInstance(loader);
+                        var legacy = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                                .returnType(String.class).paramTypes(int.class)
+                                .addUsingString("No tab title override for tab id: ")));
+                        return legacy.size() == 1 ? legacy.get(0).getMethodInstance(loader) : null;
+                    });
+            for (Method method : title == null ? getTab.getDeclaringClass().getDeclaredMethods() : new Method[]{title}) {
                 Class<?>[] methodParameters = method.getParameterTypes();
                 if (methodParameters.length != 1 || methodParameters[0] != int.class
                         || !CharSequence.class.isAssignableFrom(method.getReturnType())) continue;
@@ -425,36 +471,26 @@ public final class SeparateGroupsHook extends BaseFeature {
             final int contextIndex = tmpCtx;
             final Class<?> badgeBaseClass = paramTypes[badgeIndex];
 
-            Class<?> emptyBadgeClass = engine.findClassWithCache(context, classLoader,
-                    "separate_groups.empty_badge_class", (bridge, loader) -> {
-                        var subclasses = bridge.findClass(FindClass.create().matcher(ClassMatcher.create()
-                                .superClass(badgeBaseClass.getName())));
-                        for (var data : subclasses) {
-                            Class<?> cls = data.getInstance(loader);
-                            for (Constructor<?> ctor : cls.getDeclaredConstructors()) {
-                                if (ctor.getParameterTypes().length == 0) {
-                                    return cls;
-                                }
+            // Resolve both models from the same subclass scan on a cold cache.
+            Class<?>[] models = engine.findClassesWithCache(context, classLoader,
+                    "separate_groups.badge_models.v1", (bridge, loader) -> {
+                        Class<?> empty = null, wrapper = null;
+                        for (var data : bridge.findClass(FindClass.create().matcher(
+                                ClassMatcher.create().superClass(badgeBaseClass.getName())))) {
+                            Class<?> candidate = data.getInstance(loader);
+                            for (Constructor<?> ctor : candidate.getDeclaredConstructors()) {
+                                Class<?>[] types = ctor.getParameterTypes();
+                                if (types.length == 0 && empty == null) empty = candidate;
+                                if (types.length > 0 && !types[0].isPrimitive() && wrapper == null)
+                                    wrapper = candidate;
                             }
+                            if (empty != null && wrapper != null) return new Class<?>[]{empty, wrapper};
                         }
                         return null;
                     });
-
-            Class<?> badgeWrapperClass = engine.findClassWithCache(context, classLoader,
-                    "separate_groups.badge_wrapper_class", (bridge, loader) -> {
-                        var subclasses = bridge.findClass(FindClass.create().matcher(ClassMatcher.create()
-                                .superClass(badgeBaseClass.getName())));
-                        for (var data : subclasses) {
-                            Class<?> cls = data.getInstance(loader);
-                            for (Constructor<?> ctor : cls.getDeclaredConstructors()) {
-                                int count = ctor.getParameterTypes().length;
-                                if (count >= 1 && !ctor.getParameterTypes()[0].isPrimitive()) {
-                                    return cls;
-                                }
-                            }
-                        }
-                        return null;
-                    });
+            if (models == null || models.length != 2) return;
+            Class<?> emptyBadgeClass = models[0];
+            Class<?> badgeWrapperClass = models[1];
 
             if (emptyBadgeClass == null || badgeWrapperClass == null) {
                 XposedBridge.log(TAG + " badge classes could not be resolved");
@@ -529,6 +565,7 @@ public final class SeparateGroupsHook extends BaseFeature {
                         return;
                     }
 
+                    if (param.thisObject == null && !Modifier.isStatic(tabBadgeMethod.getModifiers())) return;
                     // Cancel default combined badge rendering on Chats tab
                     param.setResult(null);
 
@@ -548,7 +585,7 @@ public final class SeparateGroupsHook extends BaseFeature {
     }
 
     private static void scheduleBadgeUpdate(Object target, Object ctx) {
-        if (target == null || sTabBadgeMethod == null) return;
+        if (sTabBadgeMethod == null || (target == null && !Modifier.isStatic(sTabBadgeMethod.getModifiers()))) return;
         final long seq = sBadgeUpdateSeq.incrementAndGet();
         sBadgeExecutor.execute(() -> {
             if (seq < sBadgeUpdateSeq.get()) return;
@@ -594,7 +631,7 @@ public final class SeparateGroupsHook extends BaseFeature {
     public static void refreshBadges() {
         Object target = sLastBadgeTarget.get().get();
         Context ctx = sLastBadgeContext.get().get();
-        if (target != null && sTabBadgeMethod != null) {
+        if (sTabBadgeMethod != null && (target != null || (Modifier.isStatic(sTabBadgeMethod.getModifiers()) && ctx != null))) {
             scheduleBadgeUpdate(target, ctx);
         }
     }
@@ -652,6 +689,8 @@ public final class SeparateGroupsHook extends BaseFeature {
     }
 
     private static UnreadCounts queryUnreadCountsStatic() {
+        UnreadCounts current = nativeCounts;
+        if (current != null) return current;
         if (sAppContext == null) return new UnreadCounts(0, 0);
         try {
             SQLiteDatabase db = MessageStore.getInstance(sAppContext).getDatabase();
@@ -659,49 +698,39 @@ public final class SeparateGroupsHook extends BaseFeature {
                 return new UnreadCounts(0, 0);
             }
 
-            String[] queries = new String[]{
-                // Query 1: standard modern WhatsApp schema with chat_lock and group_type
-                "SELECT "
-                    + "COALESCE(SUM(CASE WHEN jid.server = ? THEN 0 ELSE 1 END), 0) AS chat_count, "
-                    + "COALESCE(SUM(CASE WHEN jid.server = ? THEN 1 ELSE 0 END), 0) AS group_count "
-                    + "FROM chat INNER JOIN jid ON jid._id = chat.jid_row_id "
-                    + "WHERE chat.unseen_message_count <> 0 "
-                    + "AND chat.archived = 0 "
-                    + "AND chat.chat_lock = 0 "
-                    + "AND (chat.group_type = 0 OR chat.group_type = 6)",
-                // Query 2: fallback without chat_lock
-                "SELECT "
-                    + "COALESCE(SUM(CASE WHEN jid.server = ? THEN 0 ELSE 1 END), 0) AS chat_count, "
-                    + "COALESCE(SUM(CASE WHEN jid.server = ? THEN 1 ELSE 0 END), 0) AS group_count "
-                    + "FROM chat INNER JOIN jid ON jid._id = chat.jid_row_id "
-                    + "WHERE chat.unseen_message_count <> 0 "
-                    + "AND chat.archived = 0 "
-                    + "AND (chat.group_type = 0 OR chat.group_type = 6)",
-                // Query 3: universal fallback
-                "SELECT "
-                    + "COALESCE(SUM(CASE WHEN jid.server = ? THEN 0 ELSE 1 END), 0) AS chat_count, "
-                    + "COALESCE(SUM(CASE WHEN jid.server = ? THEN 1 ELSE 0 END), 0) AS group_count "
-                    + "FROM chat INNER JOIN jid ON jid._id = chat.jid_row_id "
-                    + "WHERE chat.unseen_message_count <> 0 "
-                    + "AND chat.archived = 0"
-            };
-
-            String[] args = new String[]{"g.us", "g.us"};
-            for (String sql : queries) {
-                try (Cursor cursor = db.rawQuery(sql, args)) {
-                    if (cursor != null && cursor.moveToFirst()) {
-                        int chatCount = cursor.getInt(cursor.getColumnIndexOrThrow("chat_count"));
-                        int groupCount = cursor.getInt(cursor.getColumnIndexOrThrow("group_count"));
-                        return new UnreadCounts(chatCount, groupCount);
-                    }
-                } catch (Throwable ignored) {
-                    // Try next fallback query
-                }
-            }
+            return countUnreadChats(db);
         } catch (Throwable t) {
-            XposedBridge.log(TAG + " queryUnreadCounts error: " + t);
+            XposedBridge.log(TAG + " queryUnreadCounts error: " + t.getClass().getSimpleName());
         }
         return new UnreadCounts(0, 0);
+    }
+
+    private static UnreadCounts countUnreadChats(SQLiteDatabase db) {
+        java.util.Set<String> fields = new java.util.HashSet<>();
+        try (Cursor schema = db.rawQuery("PRAGMA table_info(chat)", null)) {
+            while (schema.moveToNext()) fields.add(schema.getString(1));
+        }
+        // Only use filters available in this generation of the chat table.
+        StringBuilder filters = new StringBuilder("c.archived = 0 AND c.unseen_message_count != 0")
+                .append(" AND j.server != 'newsletter'")
+                .append(" AND NOT (j.user = 'status' AND j.server = 'broadcast')");
+        if (fields.contains("hidden")) filters.append(" AND c.hidden = 0");
+        if (fields.contains("group_type")) {
+            filters.append(" AND c.group_type IN (0, 6)");
+            if (fields.contains("chat_lock")) filters.append(" AND c.chat_lock = 0");
+        }
+
+        String sql = "SELECT j.server, COUNT(*) FROM chat c JOIN jid j ON c.jid_row_id = j._id "
+                + "WHERE " + filters + " GROUP BY j.server";
+        int groups = 0;
+        int direct = 0;
+        try (Cursor rows = db.rawQuery(sql, null)) {
+            while (rows.moveToNext()) {
+                if ("g.us".equals(rows.getString(0))) groups += rows.getInt(1);
+                else direct += rows.getInt(1);
+            }
+        }
+        return new UnreadCounts(direct, groups);
     }
 
     private static int tabIndex(int tabId) {

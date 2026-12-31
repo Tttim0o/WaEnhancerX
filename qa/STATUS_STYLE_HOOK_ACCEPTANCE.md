@@ -21,7 +21,7 @@ python3 qa/test_status_style_hook_contract.py --out /tmp/status-style-hook-contr
 ```
 
 The runner requires `javac`/`java` and the Kotlin standard library (located through
-`kotlinc`, or supplied with `--kotlin-stdlib`). It downloads the public DexKit 2.2.0
+`kotlinc`, or supplied with `--kotlin-stdlib`). It downloads the public DexKit 2.3.1
 AAR, verifies both its SHA-256 and the extracted API JAR SHA-256, and never extracts
 or loads native libraries. An already available API JAR may be passed through
 `--dexkit-jar`; its identity is still required to match.

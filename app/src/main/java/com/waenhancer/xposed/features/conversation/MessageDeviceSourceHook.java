@@ -13,6 +13,8 @@ import android.view.ViewGroup;
 import android.widget.HeaderViewListAdapter;
 import android.widget.ListAdapter;
 import android.widget.ListView;
+import android.widget.LinearLayout;
+import com.waenhancer.xposed.core.wa.WaMessage;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -128,7 +130,11 @@ public class MessageDeviceSourceHook extends BaseFeature {
             return;
         }
 
+        WaMessage.init(context, classLoader);
         resolveMessageClasses();
+        ConversationRowBinding.onRefresh(context, classLoader, (row, message) -> {
+            if (isEnabled(PREF_KEY, false)) bindMessageRow(row, message);
+        });
 
         ActivityTracker.addListener(activity -> {
             String name = activity.getClass().getSimpleName();
@@ -216,6 +222,11 @@ public class MessageDeviceSourceHook extends BaseFeature {
                                     if (!(p.getResult() instanceof ViewGroup)) return;
                                     ViewGroup row = (ViewGroup) p.getResult();
 
+                                    Object bound = ConversationRowBinding.message(row);
+                                    if (bound != null) {
+                                        bindMessageRow(row, bound);
+                                        return;
+                                    }
                                     Object item;
                                     try {
                                         // The method hook belongs to the adapter class and survives chat
@@ -347,14 +358,18 @@ public class MessageDeviceSourceHook extends BaseFeature {
         TextView dateTextView = findDateTextView(row);
         if (dateTextView == null) return;
 
-        String messageId = extractMessageId(messageObj);
+        String typedId = WaMessage.id(messageObj);
+        String messageId = typedId != null ? typedId : extractMessageId(messageObj);
         if (messageId == null || messageId.isEmpty()) return;
 
         XposedHelpers.setAdditionalInstanceField(dateTextView, FIELD_DEVICE_MSG_ID, messageId);
         // A recycled row must not carry the previous message's emoji into WhatsApp's own
         // date rebind (the setText hook would append it, then we would relayout again).
         XposedHelpers.setAdditionalInstanceField(dateTextView, FIELD_DEVICE_SUFFIX, "");
-        dateTextView.setTag(R.id.wae_device_source_tag, Boolean.TRUE);
+        TextView badge = sourceBadge(dateTextView, false);
+        if (badge != null) badge.setVisibility(View.GONE);
+        dateTextView.setTag(R.id.wae_device_source_tag,
+                dateTextView.getParent() instanceof LinearLayout ? null : Boolean.TRUE);
 
         // Known id: bind synchronously, no thread hop or reflection while scrolling.
         Integer known = RESOLVED_DEVICE_IDS.get(messageId);
@@ -370,11 +385,41 @@ public class MessageDeviceSourceHook extends BaseFeature {
         });
     }
 
+    private static final String SOURCE_TAG = "waex_message_source_badge";
+
+    @Nullable
+    private TextView sourceBadge(TextView time, boolean create) {
+        if (!(time.getParent() instanceof LinearLayout)) return null;
+        LinearLayout strip = (LinearLayout) time.getParent();
+        if (strip.getOrientation() != LinearLayout.HORIZONTAL) return null;
+        TextView badge = strip.findViewWithTag(SOURCE_TAG);
+        if (badge == null && create) {
+            badge = new TextView(time.getContext());
+            badge.setTag(SOURCE_TAG);
+            badge.setIncludeFontPadding(false);
+            badge.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, time.getTextSize());
+            strip.addView(badge, strip.indexOfChild(time) + 1,
+                    new LinearLayout.LayoutParams(-2, -2));
+        }
+        return badge;
+    }
+
     private void applyResolvedDeviceId(ViewGroup row, TextView dateTextView, String messageId, int resolvedDeviceId) {
         Object currentId = XposedHelpers.getAdditionalInstanceField(dateTextView, FIELD_DEVICE_MSG_ID);
         if (!Objects.equals(currentId, messageId)) return;
 
         String suffix = getDeviceEmojiSuffix(resolvedDeviceId);
+        TextView badge = sourceBadge(dateTextView, resolvedDeviceId >= 0);
+        if (badge != null) {
+            if (resolvedDeviceId >= 0) {
+                badge.setText(suffix);
+                badge.setOnClickListener(resolvedDeviceId == 0 ? PHONE_CLICK : LINKED_CLICK);
+                badge.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (suffix.isEmpty()) return;
+        dateTextView.setTag(R.id.wae_device_source_tag, Boolean.TRUE);
         XposedHelpers.setAdditionalInstanceField(dateTextView, FIELD_DEVICE_SUFFIX, suffix);
 
         bindDeviceSourceUi(dateTextView, resolvedDeviceId);
@@ -385,6 +430,10 @@ public class MessageDeviceSourceHook extends BaseFeature {
 
     private static volatile int sDateResId = -1;
     private static volatile int sDateWrapperResId = -1;
+
+    private static boolean isBadge(View view) {
+        return SeenTraceHook.DOT_TAG.equals(view.getTag()) || SOURCE_TAG.equals(view.getTag());
+    }
 
     private TextView findDateTextView(ViewGroup row) {
         if (sDateResId == -1) {
@@ -404,7 +453,7 @@ public class MessageDeviceSourceHook extends BaseFeature {
                 ViewGroup wg = (ViewGroup) wrapper;
                 for (int i = 0; i < wg.getChildCount(); i++) {
                     View child = wg.getChildAt(i);
-                    if (child instanceof TextView) return (TextView) child;
+                    if (child instanceof TextView && !isBadge(child)) return (TextView) child;
                 }
             }
         }
@@ -419,7 +468,7 @@ public class MessageDeviceSourceHook extends BaseFeature {
                 ViewGroup wg = (ViewGroup) wrapper;
                 for (int i = 0; i < wg.getChildCount(); i++) {
                     View child = wg.getChildAt(i);
-                    if (child instanceof TextView) return (TextView) child;
+                    if (child instanceof TextView && !isBadge(child)) return (TextView) child;
                 }
             }
         }
@@ -481,6 +530,7 @@ public class MessageDeviceSourceHook extends BaseFeature {
         if (TextUtils.isEmpty(anchorBase)) return;
 
         forEachTextView(root, textView -> {
+            if (isBadge(textView)) return;
             String current = String.valueOf(textView.getText());
             String base = stripDeviceEmoji(current);
             if (!anchorBase.equals(base)) return;

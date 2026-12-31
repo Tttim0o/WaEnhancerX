@@ -7,11 +7,13 @@ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',required=T
 spec=importlib.util.spec_from_file_location('receipt_boundary',ROOT/'qa/test_receipt_stanza_runtime.py');h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 module=ast.parse((ROOT/'qa/test_receipt_job_execution_contract.py').read_text(encoding='utf-8'));fn=next(n for n in module.body if isinstance(n,ast.FunctionDef) and n.name=='extract');space={};exec(compile(ast.Module(body=[fn],type_ignores=[]),'<source-extractor>','exec'),space);extract=space['extract']
 area=a.source_root/h.AREA;source=(area/'BlueOnReplyHook.java').read_text(encoding='utf-8')
-markers=['    private static int sendPendingReadJobs(', '    private static Object[] copyArguments(', '    private static final class ReadJobRecipe', '    private static String canonicalJid(', '    public static void prepareSuppressedReadJob(', '    public static void recordSuppressedReadJob(', '    private static final class PendingChatReceipt', '    public static Set<String> readReceiptMessageIds(', '    public static boolean isManualChatReceipt(']
+markers=['    private int sendPendingReadJobs(', '    private static boolean enqueueExplicit(', '    private static List<String> idsOf(', '    private static Object[] copyArguments(', '    private static final class ReadJobRecipe', '    private static String canonicalJid(', '    public static void prepareSuppressedReadJob(', '    public static void recordSuppressedReadJob(', '    private static final class PendingChatReceipt', '    public static Set<String> readReceiptMessageIds(', '    public static boolean isManualChatReceipt(']
 if '    private static final class ManualReadAttempt' in source:markers.append('    private static final class ManualReadAttempt')
 blocks=[extract(source,m) for m in markers]
 blue='''package com.waenhancer.xposed.features.privacy;
 import java.util.*;import java.lang.reflect.*;
+import com.waenhancer.xposed.utils.HookErrors;
+import com.waenhancer.xposed.utils.HostFields;
 import de.robv.android.xposed.XposedHelpers;import de.robv.android.xposed.XposedBridge;
 public final class BlueOnReplyHook {
  static final String TAG="fixture",PENDING_CHAT_RECEIPT="waex_pending_chat_receipt",MANUAL_CHAT_ATTEMPT="waex_manual_chat_attempt";
@@ -23,7 +25,14 @@ public final class BlueOnReplyHook {
  public static boolean isManualStatusReceipt(Object job){return false;}
  public static void captureSuppressedStatusReadJob(Constructor<?> c,Object[] a){throw new AssertionError("Status outside chat retry fixture");}
  public static void recordObservedReceipt(String j,Object t,String i){throw new AssertionError("Observed inbox outside retry fixture");}
- public static int send(String recipient){return sendPendingReadJobs(recipient);}
+ static final int SEND_BLOCKED=-1;
+ final android.content.Context context=new android.content.Context();
+ static class PrivacyToggle {static final Object HIDE_DELIVERY=new Object();}
+ static class Privacy {boolean appliesTo(Object context,Object toggle,String key){return false;}}
+ Privacy getPrivacy(){return new Privacy();}
+ // This matrix exercises in-memory retries. Persistent ledger sends have their own grant fixture.
+ int sendOwedFromLedger(String key,Set<String> covered,Method m,Object manager,Set<String> ids){return 0;}
+ public static int send(String recipient){return new BlueOnReplyHook().sendPendingReadJobs(recipient);}
  public static int pending(String recipient){return PENDING_JOBS.pendingCount(recipient);}
  public static void reset(){for(String recipient:new String[]{"1001@s.whatsapp.net","2002@s.whatsapp.net"})for(ReadJobRecipe r:PENDING_JOBS.snapshot(recipient))PENDING_JOBS.remove(recipient,r);}
  __PRODUCTION__
@@ -155,17 +164,17 @@ for name,content in stubs.items():
  else:stub_paths.append(f)
 fixture=a.out/'ManualReceiptRetryChecks.java';fixture.write_text(java,encoding='utf-8')
 kotlin=Path(a.kotlinc).resolve().parents[1];stdlib=kotlin/'lib/kotlin-stdlib.jar';assert stdlib.is_file(),'Complete Kotlin distribution required'
-dexkit=Path(os.environ['WAEX_QA_DEXKIT_JAR']);assert hashlib.sha256(dexkit.read_bytes()).hexdigest()=='195979d9576ba6d68a1c60bdd3e38cd3aed068d4e0c5c6c99caa50bc25fcb9f1'
+dexkit=Path(os.environ['WAEX_QA_DEXKIT_JAR']);assert hashlib.sha256(dexkit.read_bytes()).hexdigest()=='34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5'
 cp=os.pathsep.join(map(str,[classes,stdlib,dexkit]))
 def command(args,name,negative=False):
  r=subprocess.run(list(map(str,args)),capture_output=True,timeout=90);(a.out/name).write_bytes(r.stdout+r.stderr)
  if r.returncode and not negative:raise RuntimeError('COMPILE_FAILED '+(r.stdout+r.stderr).decode('utf-8',errors='replace')[-9000:])
  return r
-command(['javac','--release','17','-encoding','UTF-8','-cp',cp,'-d',classes,*stub_paths],'compile-boundaries.log')
+command(['javac','--release','17','-encoding','UTF-8','-cp',cp,'-d',classes,*stub_paths,*[a.source_root/p for p in h.SHARED_EARLY]],'compile-boundaries.log')
 base=a.source_root/'app/src/main/java/com/waenhancer/xposed/core/BaseFeature.kt';lifecycle=[base.parent/n for n in ('HookRegistrar.java','ViewHookDispatcher.java')]
 command(['java','-cp',kotlin/'lib/*','org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-kotlin-home',kotlin,'-jvm-target','17','-classpath',cp,'-d',classes,base,*lifecycle],'compile-base.log')
 production=[area/n for n in [*h.PRODUCTION,'PendingReadReceiptStore.java']]
-command(['javac','--release','17','-encoding','UTF-8','-cp',cp,'-d',classes,*lifecycle,*production,blue_path,fixture],'compile-production.log')
+command(['javac','--release','17','-encoding','UTF-8','-cp',cp,'-d',classes,*lifecycle,*[a.source_root/p for p in h.SHARED_LATE],*production,blue_path,fixture],'compile-production.log')
 r=command(['java','-ea','-cp',cp,'com.waenhancer.xposed.features.privacy.ManualReceiptRetryChecks'],'behavior.log',True);log=(r.stdout+r.stderr).decode('utf-8',errors='replace');print(log)
 m=re.search(r'MANUAL_RETRY_MATRIX=(\d+);CHECKS=(\d+);FAILURES=(\d+)',log);complete=bool(m) and int(m[1])==14
 result={'scenarios':int(m[1]) if m else 0,'checks':int(m[2]) if m else 0,'failures':int(m[3]) if m else None,'completed':complete,'exit':r.returncode,'source_sha256':{str(f.relative_to(a.source_root)):hashlib.sha256(f.read_bytes()).hexdigest() for f in [*production,area/'BlueOnReplyHook.java',base,*lifecycle]},'blue_extracted_blocks':len(blocks),'android_or_network':False,'constructor_callbacks_dispatched':True}

@@ -6,7 +6,6 @@ import android.database.sqlite.SQLiteDatabase
 import de.robv.android.xposed.XposedBridge
 import java.io.File
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
 import com.waenhancer.xposed.utils.HookErrors
 
 /**
@@ -54,38 +53,27 @@ class MessageStore private constructor(private val context: Context) {
             return sqLiteDatabase
         }
 
-    fun getIdFromKey(messageKey: String): Long {
-        val db = database ?: return -1L
-        val columns = arrayOf("_id")
-        val selection = "key_id=?"
-        val selectionArgs = arrayOf(messageKey)
-        try {
-            db.query("message", columns, selection, selectionArgs, null, null, null).use { cursor ->
-                if (cursor != null && cursor.moveToFirst()) {
-                    return cursor.getLong(0)
-                }
-            }
-        } catch (e: Exception) {
-            XposedBridge.log("[WAEX][MessageStore] getIdFromKey error: ${e.javaClass.simpleName}")
+    private inline fun <T> lookup(sql: String, key: String, read: Cursor.() -> T): T? {
+        val store = database ?: return null
+        return store.rawQuery(sql, arrayOf(key)).use { result ->
+            if (result.moveToNext() && !result.isNull(0)) result.read() else null
         }
-        return -1L
     }
 
-    fun getMediaFromId(id: Long): String? {
-        val db = database ?: return null
-        val columns = arrayOf("file_path")
-        val selection = "message_row_id=?"
-        val selectionArgs = arrayOf(id.toString())
-        try {
-            db.query("message_media", columns, selection, selectionArgs, null, null, null).use { cursor ->
-                if (cursor != null && cursor.moveToFirst()) {
-                    return cursor.getString(0)
-                }
-            }
-        } catch (e: Exception) {
-            XposedBridge.log("[WAEX][MessageStore] getMediaFromId error: ${e.javaClass.simpleName}")
+    fun getIdFromKey(messageKey: String): Long = try {
+        lookup("SELECT _id FROM message WHERE key_id = ? LIMIT 1", messageKey) { getLong(0) } ?: -1L
+    } catch (failure: Exception) {
+        XposedBridge.log("[WAEX][MessageStore] Message lookup failed: ${failure.javaClass.simpleName}")
+        -1L
+    }
+
+    fun getMediaFromId(id: Long): String? = try {
+        lookup("SELECT file_path FROM message_media WHERE message_row_id = ? LIMIT 1", id.toString()) {
+            getString(0)
         }
-        return null
+    } catch (failure: Exception) {
+        XposedBridge.log("[WAEX][MessageStore] Media lookup failed: ${failure.javaClass.simpleName}")
+        null
     }
 
     companion object {
@@ -107,7 +95,7 @@ class MessageStore private constructor(private val context: Context) {
                 if (rootData != null) {
                     val activeAccountFile = File(rootData, "app_account_switching/active_account")
                     if (activeAccountFile.exists() && activeAccountFile.canRead()) {
-                        val bytes = Files.readAllBytes(activeAccountFile.toPath())
+                        val bytes = activeAccountFile.readBytes()
                         val accountId = String(bytes, StandardCharsets.UTF_8).trim()
                         if (accountId.isNotEmpty()) {
                             val accountDir = File(rootData, "accounts/$accountId")

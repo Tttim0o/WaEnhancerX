@@ -3,6 +3,8 @@ package com.waenhancer.audit;
 import java.util.Arrays;
 
 import android.content.Context;
+import android.content.DialogInterface;
+import android.widget.CheckBox;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -236,9 +238,46 @@ public class PreservedDispatchContractTest {
         return recognized;
     }
 
+    public static final class LocalClick implements DialogInterface.OnClickListener {
+        public CheckBox media;
+        public Set<FixtureMessage> selected = new LinkedHashSet<>();
+        @Override public void onClick(DialogInterface dialog, int which) {}
+    }
+
+    public static final class EveryoneClick implements DialogInterface.OnClickListener {
+        public Set<FixtureMessage> selected = new LinkedHashSet<>();
+        @Override public void onClick(DialogInterface dialog, int which) {}
+    }
+
+    @Test public void localClickFallbackCapturesOnlyConfirmedSelection() throws Throwable {
+        registerProvider();
+        Method local = LocalClick.class.getDeclaredMethod("onClick", DialogInterface.class, int.class);
+        Method everyone = EveryoneClick.class.getDeclaredMethod("onClick", DialogInterface.class, int.class);
+        Method matches = PreserveDeleteForMeHook.class.getDeclaredMethod("isLocalDeleteListener", Method.class);
+        matches.setAccessible(true);
+        assertEquals(true, matches.invoke(hook, local));
+        assertEquals(false, matches.invoke(hook, everyone));
+        DexCacheManager.getInstance(context).getMethod(getClass().getClassLoader(),
+                "waex_delete_for_me_method_v8", () -> local);
+        hook.hook();
+        LocalClick owner = new LocalClick();
+        XC_MethodHook.MethodHookParam empty = XposedBridge.fireBefore(local, owner, new Object[]{null, -1});
+        assertFalse(PreserveDeleteForMeHook.isDeleteForMeInProgress());
+        XposedBridge.fireAfter(empty);
+        owner.selected.add(new FixtureMessage());
+        XC_MethodHook.MethodHookParam click = XposedBridge.fireBefore(local, owner, new Object[]{null, -1});
+        assertFalse(click.resultWasSet);
+        assertTrue(PreserveDeleteForMeHook.isDeleteForMeInProgress());
+        XposedBridge.fireAfter(click);
+        assertFalse(PreserveDeleteForMeHook.isDeleteForMeInProgress());
+        awaitPreservationQueue();
+        assertEquals(1, vaultRows());
+        assertEquals(1, sourceRows());
+    }
+
     private XC_MethodHook.MethodHookParam beginRun(FixtureRunnable owner) throws Throwable {
         Method run = FixtureRunnable.class.getDeclaredMethod("run");
-        DexCacheManager.getInstance(context).getMethod(getClass().getClassLoader(), "waex_delete_for_me_method_v7", () -> run);
+        DexCacheManager.getInstance(context).getMethod(getClass().getClassLoader(), "waex_delete_for_me_method_v8", () -> run);
         hook.hook(); return XposedBridge.fireBefore(run, owner, new Object[0]);
     }
 
@@ -260,7 +299,7 @@ public class PreservedDispatchContractTest {
 
     private XC_MethodHook.MethodHookParam beginDirectDelete() throws Throwable {
         Method method = DirectDelete.class.getDeclaredMethod("deleteSelected",int.class);
-        DexCacheManager.getInstance(context).getMethod(getClass().getClassLoader(), "waex_delete_for_me_method_v7", () -> method);
+        DexCacheManager.getInstance(context).getMethod(getClass().getClassLoader(), "waex_delete_for_me_method_v8", () -> method);
         hook.hook(); return XposedBridge.fireBefore(method,new DirectDelete(),new Object[]{1});
     }
 
@@ -458,6 +497,35 @@ public class PreservedDispatchContractTest {
         FixtureRunnable owner=new FixtureRunnable(context);XC_MethodHook.MethodHookParam param=beginRun(owner);
         assertFalse(PreserveDeleteForMeHook.isDeleteForMeInProgress());assertFalse(param.resultWasSet);assertEquals(0,vaultRows());assertEquals(0,warningCount());
         owner.run();XposedBridge.fireAfter(param);assertEquals(0,sourceRows());assertFalse(PreserveDeleteForMeHook.isDeleteForMeInProgress());
+    }
+
+    @Test public void nestedQualifyingInvocationCannotEndOuterDeleteScope() throws Throwable {
+        registerProvider();
+        Method run=FixtureRunnable.class.getDeclaredMethod("run");
+        XC_MethodHook.MethodHookParam outer=beginRun(new FixtureRunnable(context));
+        assertTrue(PreserveDeleteForMeHook.isDeleteForMeInProgress());
+        XC_MethodHook.MethodHookParam inner=XposedBridge.fireBefore(run,new FixtureRunnable(context),new Object[0]);
+        assertTrue(PreserveDeleteForMeHook.isDeleteForMeInProgress());
+        XposedBridge.fireAfter(inner);
+        assertTrue("The outer Delete-for-me scope must outlive a nested qualified call",
+                PreserveDeleteForMeHook.isDeleteForMeInProgress());
+        XposedBridge.fireAfter(outer);
+        assertFalse(PreserveDeleteForMeHook.isDeleteForMeInProgress());
+    }
+
+    @Test public void nestedUnrecognizedRunnableCannotEndOuterDeleteScope() throws Throwable {
+        registerProvider();
+        Method run=FixtureRunnable.class.getDeclaredMethod("run");
+        XC_MethodHook.MethodHookParam outer=beginRun(new FixtureRunnable(context));
+        assertTrue(PreserveDeleteForMeHook.isDeleteForMeInProgress());
+        FixtureRunnable unrelated=new FixtureRunnable(context);unrelated.selected.clear();
+        XC_MethodHook.MethodHookParam inner=XposedBridge.fireBefore(run,unrelated,new Object[0]);
+        assertFalse(inner.resultWasSet);
+        XposedBridge.fireAfter(inner);
+        assertTrue("A non-matching nested Runnable must not clear its caller's scope",
+                PreserveDeleteForMeHook.isDeleteForMeInProgress());
+        XposedBridge.fireAfter(outer);
+        assertFalse(PreserveDeleteForMeHook.isDeleteForMeInProgress());
     }
 
     @Test public void futureVaultSchemaCannotBeAcknowledgedOrRelabelled() throws Exception {

@@ -1,6 +1,7 @@
 package com.waenhancer.xposed.features.privacy;
 
 import com.waenhancer.app.R;
+import com.waenhancer.xposed.features.conversation.ChatReceiptMenu;
 import com.waenhancer.utils.UiText;
 
 import android.content.Context;
@@ -15,6 +16,9 @@ import androidx.annotation.NonNull;
 import com.waenhancer.xposed.core.BaseFeature;
 import com.waenhancer.xposed.core.devkit.DexSearchEngine;
 import com.waenhancer.xposed.core.db.HideSeenStore;
+import com.waenhancer.xposed.core.db.MessageStore;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import com.waenhancer.xposed.features.homescreen.MenuIconLoader;
 import com.waenhancer.xposed.utils.ActivityTracker;
 import com.waenhancer.xposed.utils.HookErrors;
@@ -44,6 +48,13 @@ import android.graphics.drawable.Drawable;
 import java.lang.reflect.Array;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.HashSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import android.os.Handler;
+import android.os.Looper;
+import com.waenhancer.xposed.core.privacy.PrivacyToggle;
+import com.waenhancer.xposed.core.wa.WaJid;
 
 /**
  * Blue on Reply Hook:
@@ -54,15 +65,16 @@ public class BlueOnReplyHook extends BaseFeature {
     private static final String TAG = "[WAEX][BlueOnReply]";
     private static final String PREF_KEY = "blueonreply";
     private static final int MAX_MANUAL_READ_JOBS = 50;
+    private static final String SQL_QUOTED_ID = "SELECT q.key_id FROM message_quoted q "
+            + "JOIN message m ON m._id = q.message_row_id WHERE m.key_id = ? AND m.from_me = 1 LIMIT 1";
     // Bound retained constructor arguments and never route one chat's read receipts to another.
     private static final PendingReadReceiptStore<ReadJobRecipe> PENDING_JOBS =
             new PendingReadReceiptStore<>(128, MAX_MANUAL_READ_JOBS);
+    private static volatile BlueOnReplyHook INSTANCE;
     private static volatile Constructor<?> sendReadConstructor;
     private static volatile Method enqueueJobMethod;
     private static volatile Class<?> managerClass;
     private static volatile Object jobManager;
-    private static volatile Context appContext;
-    private static final int MENU_SEND_BLUE_TICK = 0x7EAE0012;
     private static final Map<String, ReadJobRecipe> PENDING_STATUS_RECEIPTS = new LinkedHashMap<>();
     // Status player wrappers do not always retain the MessageKey. Keep the most recently
     // suppressed host job as the playback-order fallback; the host creates it for the
@@ -70,6 +82,18 @@ public class BlueOnReplyHook extends BaseFeature {
     private static final Object MANUAL_STATUS_RECEIPT = new Object();
     private static final String PENDING_CHAT_RECEIPT = "waex_pending_chat_receipt";
     private static final String MANUAL_CHAT_ATTEMPT = "waex_manual_chat_attempt";
+    /** sendPendingReadJobs result when a privacy setting still withholds this chat's receipts. */
+    private static final int SEND_BLOCKED = -1;
+    /** Upper bound of owed receipts sent from the ledger in one action, and IDs per job. */
+    private static final int MAX_LEDGER_SEND = 500;
+    private static final int IDS_PER_JOB = 100;
+    /** Sending reads the ledger; never do that on WhatsApp's UI or job threads. */
+    private static final ExecutorService SEND_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "WAEX-ReadReceipts");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static final class ReadJobRecipe {
         final Constructor<?> constructor;
@@ -83,14 +107,19 @@ public class BlueOnReplyHook extends BaseFeature {
 
     public BlueOnReplyHook(@NonNull Context context, @NonNull ClassLoader classLoader, @NonNull SharedPreferences prefs) {
         super(context, classLoader, prefs);
-        appContext = context.getApplicationContext();
     }
 
     @Override
     public void hook() throws Throwable {
+        INSTANCE = this;
         initializeReadReceiptDispatcher();
         hookMessageSend();
         hookConversationMenu();
+        // Owed receipts from the persistent ledger are rebuilt from stored JIDs. Say once if
+        // that is impossible on this build, instead of silently sending only session receipts.
+        if (sendReadConstructor != null && WaJid.create(context, classLoader, "status@broadcast") == null) {
+            XposedBridge.log(TAG + " Owed read receipts cannot be rebuilt: Jid factory unavailable");
+        }
     }
 
     private void initializeReadReceiptDispatcher() {
@@ -181,7 +210,11 @@ public class BlueOnReplyHook extends BaseFeature {
                         // Use the outgoing job's actual recipient, not the Activity currently
                         // in the foreground: a queued send may belong to another conversation.
                         String remoteJid = extractOutgoingJobJid(param.thisObject);
-                        if (remoteJid != null) sendPendingReadJobs(remoteJid);
+                        String sentId = extractOutgoingJobId(param.thisObject);
+                        if (remoteJid != null) SEND_EXECUTOR.execute(() -> {
+                            sendRepliedStatusReceipt(sentId);
+                            sendPendingReadJobs(remoteJid);
+                        });
                     }
                 });
             }
@@ -190,8 +223,12 @@ public class BlueOnReplyHook extends BaseFeature {
         }
     }
 
+    /**
+     * Replying sends every owed read receipt of that chat, whichever privacy setting withheld
+     * it, including messages from before Blue-on-reply was enabled.
+     */
     public boolean isBlueOnReplyEnabled() {
-        return isHideBlueTicksEnabled() && isEnabled(PREF_KEY, false);
+        return getPrivacy().flag(PREF_KEY);
     }
 
     /**
@@ -231,7 +268,7 @@ public class BlueOnReplyHook extends BaseFeature {
             return;
         }
         PendingChatReceipt pending = (PendingChatReceipt) value;
-        markEvictedHandled(pending.recipient, PENDING_JOBS.add(pending.recipient, pending.recipe));
+        PENDING_JOBS.add(pending.recipient, pending.recipe);
         XposedHelpers.removeAdditionalInstanceField(job, PENDING_CHAT_RECEIPT);
     }
 
@@ -267,7 +304,7 @@ public class BlueOnReplyHook extends BaseFeature {
         }
 
         private void restoreRecipe() {
-            markEvictedHandled(recipient, PENDING_JOBS.add(recipient, retryRecipe));
+            PENDING_JOBS.add(recipient, retryRecipe);
         }
     }
 
@@ -322,76 +359,70 @@ public class BlueOnReplyHook extends BaseFeature {
     public static void recordObservedReceipt(String jid, Object typedJid,
                                              String messageId) {
         String key = canonicalJid(jid);
-        if (key == null || typedJid == null || messageId == null || messageId.isEmpty()) return;
+        if (key == null || key.endsWith("@g.us") || typedJid == null || messageId == null || messageId.isEmpty()) return;
         Constructor<?> ctor = sendReadConstructor;
-        if (ctor == null) {
-            XposedBridge.log(TAG + " Cannot record observed receipt: constructor unavailable");
-            return;
-        }
-        // Build args: find an existing pending recipe for this jid to reuse its constructor shape,
-        // or construct minimal args with just the messageId array.
-        Object[] args = buildMinimalConstructorArgs(
-                ctor, typedJid, new String[]{messageId});
+        // Blue-on-reply / the manual button are not installed: the persistent ledger already
+        // holds this message, so there is nothing to stage and nothing worth logging.
+        if (ctor == null) return;
+        Object[] args = buildReadJobArgs(ctor, typedJid, null, new String[]{messageId});
         if (args == null) return;
         ReadJobRecipe recipe = new ReadJobRecipe(ctor, args);
-        markEvictedHandled(key, PENDING_JOBS.add(key, recipe));
+        PENDING_JOBS.add(key, recipe);
     }
 
-    private static void markEvictedHandled(String recipient, ReadJobRecipe evicted) {
-        Context context = appContext;
-        if (context == null || evicted == null) return;
-        for (Object argument : evicted.arguments) {
+    /** Message IDs carried by a recipe's String[] arguments. */
+    private static List<String> idsOf(ReadJobRecipe recipe) {
+        List<String> ids = new ArrayList<>();
+        for (Object argument : recipe.arguments) {
             if (!(argument instanceof String[])) continue;
             for (String id : (String[]) argument) {
-                if (id != null && !id.isEmpty()) {
-                    HideSeenStore.getInstance(context).updateViewedMessageAsync(
-                            recipient, id, HideSeenStore.TYPE_READ, true);
-                }
+                if (id != null && !id.isEmpty()) ids.add(id);
             }
         }
+        return ids;
     }
 
     /**
-     * Creates the smallest valid direct-chat recipe using the typed JID retained
-     * from the decrypted message. Optional participant/recipient fields stay null.
+     * Arguments for WhatsApp's read-receipt job: the chat in the first Jid slot that accepts it,
+     * the group sender in the next one (groups only), the IDs in the String[] slot, neutral
+     * defaults elsewhere. Returns null if any required slot cannot be filled.
      */
-    private static Object[] buildMinimalConstructorArgs(Constructor<?> ctor, Object typedJid,
-                                                        String[] messageIds) {
+    private static Object[] buildReadJobArgs(Constructor<?> ctor, Object chat, Object participant,
+                                             String[] messageIds) {
+        if (chat == null || chat instanceof String) return null;
         Class<?>[] params = ctor.getParameterTypes();
         Object[] args = new Object[params.length];
-        boolean jidSet = false;
-        boolean idsSet = false;
+        boolean chatSet = false, participantSet = participant == null, idsSet = false;
         for (int i = 0; i < params.length; i++) {
             Class<?> p = params[i];
             if (!idsSet && p == String[].class) {
                 args[i] = messageIds;
                 idsSet = true;
-            } else if (!jidSet && typedJid != null
-                    && !(typedJid instanceof String) && p.isInstance(typedJid)) {
-                // The current SendReadReceiptJob constructor requires the host's
-                // typed JID as its first argument. The remaining participant and
-                // recipient JID parameters are optional for a direct chat.
-                args[i] = typedJid;
-                jidSet = true;
-            } else if (p == boolean.class || p == Boolean.class) {
+            } else if (!chatSet && p.isInstance(chat)) {
+                args[i] = chat;
+                chatSet = true;
+            } else if (chatSet && !participantSet && p.isInstance(participant)) {
+                args[i] = participant;
+                participantSet = true;
+            } else if (p == boolean.class) {
                 args[i] = false;
-            } else if (p == int.class || p == Integer.class) {
+            } else if (p == int.class) {
                 args[i] = 0;
-            } else if (p == long.class || p == Long.class) {
+            } else if (p == long.class) {
                 args[i] = 0L;
-            } else {
-                args[i] = null; // Reference types default to null
+            } else if (p.isPrimitive()) {
+                return null; // An unknown primitive slot has no safe default.
             }
         }
-        if (!idsSet || !jidSet) {
-            XposedBridge.log(TAG + " buildMinimalConstructorArgs: required argument unavailable");
-            return null;
-        }
-        return args;
+        return chatSet && participantSet && idsSet ? args : null;
     }
 
     public static boolean sendCapturedStatusReceipt(Object statusItem) {
-        String id = findStatusId(statusItem, new IdentityHashMap<>(), 0);
+        return sendStatusReceipt(findStatusId(statusItem, new IdentityHashMap<>(), 0));
+    }
+
+    /** Sends the suppressed receipt that covers exactly this status message, if there is one. */
+    private static boolean sendStatusReceipt(String id) {
         ReadJobRecipe recipe;
         synchronized (PENDING_STATUS_RECEIPTS) {
             // Never substitute the most recently captured receipt when the active playback
@@ -496,13 +527,20 @@ public class BlueOnReplyHook extends BaseFeature {
         return null;
     }
 
-    private static int sendPendingReadJobs(String jid) {
+    /**
+     * Sends every owed read receipt of a chat: first the exact jobs WhatsApp built this session,
+     * then everything else recorded in the persistent ledger (also from before a restart).
+     * Returns the number of jobs enqueued, or SEND_BLOCKED while Ghost Mode or Hide delivered
+     * still withholds this chat's receipts (they stay owed). Never call on the main thread.
+     */
+    private int sendPendingReadJobs(String jid) {
         String key = canonicalJid(jid);
         if (key == null) {
             // Preserve upstream's exact outgoing-recipient guard and sanitized diagnostic.
             XposedBridge.log(TAG + " Cannot dispatch: outgoing recipient is unavailable");
             return 0;
         }
+        if (getPrivacy().appliesTo(context, PrivacyToggle.HIDE_DELIVERY, key)) return SEND_BLOCKED;
 
         Method enqueue = enqueueJobMethod;
         Object manager = getOrFindJobManager();
@@ -511,40 +549,103 @@ public class BlueOnReplyHook extends BaseFeature {
             return 0;
         }
 
-        // Exact canonical JID match only. @lid, @s.whatsapp.net and @g.us are
-        // distinct identity namespaces; same local user part is NOT proof that
-        // their queued read receipts belong to the same recipient.
-        // Keep records until WhatsApp has accepted their explicit jobs. This mirrors the
-        // reliable chat flow: a temporary manager/constructor failure must not make a
-        // user's hidden messages impossible to mark read on the next tap or reply.
-        List<ReadJobRecipe> pending = PENDING_JOBS.snapshot(key);
-        if (pending.isEmpty()) {
-            return 0;
-        }
-
-        // Do not authorize an entire JID: only IDs from explicitly enqueued jobs.
+        // Exact recipes captured this session. Keep them until WhatsApp accepts their jobs.
         int sent = 0;
-        for (ReadJobRecipe recipe : pending) {
-            try {
-                Object grant = ExplicitReadReceiptPolicy.captureJobGrant(key, recipe.arguments);
-                if (grant == null) continue;
-                HideReceiptsHook.allowExplicitReceiptIds(key, recipe.arguments);
-                Object job = recipe.constructor.newInstance(copyArguments(recipe.arguments));
-                XposedHelpers.setAdditionalInstanceField(job, "blue_on_reply", true);
-                XposedHelpers.setAdditionalInstanceField(job, ExplicitReadReceiptPolicy.JOB_GRANT_KEY, grant);
-                ManualReadAttempt attempt = new ManualReadAttempt(key, recipe);
-                XposedHelpers.setAdditionalInstanceField(job, MANUAL_CHAT_ATTEMPT, attempt);
-                enqueue.invoke(manager, job);
-                attempt.acknowledgeEnqueue();
+        Set<String> covered = new HashSet<>();
+        for (ReadJobRecipe recipe : PENDING_JOBS.snapshot(key)) {
+            if (covered.containsAll(idsOf(recipe))) continue;
+            if (enqueueExplicit(key, recipe, enqueue, manager)) {
                 sent++;
-            } catch (Throwable t) {
-                // Constructor or dispatch failure must not leave a stale permission.
-                HideReceiptsHook.revokeExplicitReceiptIds(key, recipe.arguments);
-                XposedBridge.log(TAG + " Error enqueueing read receipt: "
-                        + t.getClass().getSimpleName());
+                covered.addAll(idsOf(recipe));
+            }
+        }
+        return sent + sendOwedFromLedger(key, covered, enqueue, manager, null);
+    }
+
+    /**
+     * Sends read receipts for exactly the given message IDs of one chat — the owed (red) ones the
+     * user picked from the selection menu. Reuses the explicit-grant dispatch, so the receipts go
+     * out even while Hide blue ticks is on and are marked sent in the ledger (which flips the Seen
+     * Trace dot to green). Returns jobs enqueued, 0 when nothing was owed, or a negative value
+     * while Hide delivered / Ghost Mode still withholds the chat. Never call on the main thread.
+     */
+    public static int sendReadReceiptsForIds(String jid, java.util.Collection<String> messageIds) {
+        BlueOnReplyHook self = INSTANCE;
+        if (self == null || messageIds == null || messageIds.isEmpty()) return 0;
+        return self.dispatchOwedForIds(jid, new HashSet<>(messageIds));
+    }
+
+    private int dispatchOwedForIds(String jid, Set<String> onlyIds) {
+        String key = canonicalJid(jid);
+        if (key == null) return 0;
+        // Match the manual button: Hide delivered / Ghost Mode keep receipts owed, never partial.
+        if (getPrivacy().appliesTo(context, PrivacyToggle.HIDE_DELIVERY, key)) return SEND_BLOCKED;
+        Method enqueue = enqueueJobMethod;
+        Object manager = getOrFindJobManager();
+        if (enqueue == null || manager == null) return 0;
+        // Owed rows are per-message with their group sender, so filtering by ID is exact.
+        return sendOwedFromLedger(key, new HashSet<>(), enqueue, manager, onlyIds);
+    }
+
+    /**
+     * Sends read receipts owed on {@code key}. When {@code onlyIds} is non-null, only those
+     * message IDs are sent (used by Seen Trace to clear the red dots the user selected); null
+     * sends every owed receipt for the chat.
+     */
+    private int sendOwedFromLedger(String key, Set<String> covered, Method enqueue, Object manager,
+                                   Set<String> onlyIds) {
+        Constructor<?> ctor = sendReadConstructor;
+        if (ctor == null) return 0;
+        // Group rows need their sender; rows without one stay owed rather than be misaddressed.
+        Map<String, List<HideSeenStore.PendingRead>> batches = new LinkedHashMap<>();
+        for (HideSeenStore.PendingRead row : UnsentReadLedger.owed(context, key, MAX_LEDGER_SEND)) {
+            if (covered.contains(row.messageId)) continue;
+            if (onlyIds != null && !onlyIds.contains(row.messageId)) continue;
+            boolean group = row.chat.endsWith("@g.us");
+            if (group && row.participant == null) continue;
+            covered.add(row.messageId);
+            batches.computeIfAbsent(row.chat + "\n" + (group ? row.participant : ""),
+                    k -> new ArrayList<>()).add(row);
+        }
+        int sent = 0;
+        for (List<HideSeenStore.PendingRead> rows : batches.values()) {
+            HideSeenStore.PendingRead first = rows.get(0);
+            Object chat = WaJid.create(context, classLoader, first.chat);
+            Object participant = first.participant != null && first.chat.endsWith("@g.us")
+                    ? WaJid.create(context, classLoader, first.participant) : null;
+            if (chat == null || (first.chat.endsWith("@g.us") && participant == null)) continue;
+            for (int start = 0; start < rows.size(); start += IDS_PER_JOB) {
+                List<HideSeenStore.PendingRead> chunk = rows.subList(start, Math.min(rows.size(), start + IDS_PER_JOB));
+                String[] ids = new String[chunk.size()];
+                for (int i = 0; i < ids.length; i++) ids[i] = chunk.get(i).messageId;
+                Object[] args = buildReadJobArgs(ctor, chat, participant, ids);
+                if (args == null) break;
+                if (enqueueExplicit(first.chat, new ReadJobRecipe(ctor, args), enqueue, manager)) sent++;
             }
         }
         return sent;
+    }
+
+    /** Enqueue one explicit read job; only its exact IDs may bypass read hiding. */
+    private static boolean enqueueExplicit(String recipient, ReadJobRecipe recipe, Method enqueue, Object manager) {
+        try {
+            Object grant = ExplicitReadReceiptPolicy.captureJobGrant(recipient, recipe.arguments);
+            if (grant == null) return false;
+            HideReceiptsHook.allowExplicitReceiptIds(recipient, recipe.arguments);
+            Object job = recipe.constructor.newInstance(copyArguments(recipe.arguments));
+            XposedHelpers.setAdditionalInstanceField(job, "blue_on_reply", true);
+            XposedHelpers.setAdditionalInstanceField(job, ExplicitReadReceiptPolicy.JOB_GRANT_KEY, grant);
+            ManualReadAttempt attempt = new ManualReadAttempt(recipient, recipe);
+            XposedHelpers.setAdditionalInstanceField(job, MANUAL_CHAT_ATTEMPT, attempt);
+            enqueue.invoke(manager, job);
+            attempt.acknowledgeEnqueue();
+            return true;
+        } catch (Throwable t) {
+            // Constructor or dispatch failure must not leave a stale permission.
+            HideReceiptsHook.revokeExplicitReceiptIds(recipient, recipe.arguments);
+            XposedBridge.log(TAG + " Error enqueueing read receipt: " + t.getClass().getSimpleName());
+            return false;
+        }
     }
 
     /**
@@ -561,6 +662,35 @@ public class BlueOnReplyHook extends BaseFeature {
                     ? ReceiptJidPolicy.canonical((String) value) : null;
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    private static String extractOutgoingJobId(Object job) {
+        try {
+            Object value = XposedHelpers.getObjectField(job, "id");
+            return value instanceof String ? (String) value : null;
+        } catch (Throwable ignored) {
+            HookErrors.swallowed("BlueOnReplyHook", ignored);
+            return null;
+        }
+    }
+
+    /**
+     * A reply to a status marks that one status as seen. The status is the message the reply
+     * quotes, as recorded in WhatsApp's database, so swiping on to another status before the
+     * send job runs cannot release the wrong one. Never call on the main thread.
+     */
+    private void sendRepliedStatusReceipt(String sentId) {
+        if (sentId == null) return;
+        synchronized (PENDING_STATUS_RECEIPTS) {
+            if (PENDING_STATUS_RECEIPTS.isEmpty()) return;
+        }
+        SQLiteDatabase database = MessageStore.Companion.getInstance(context).getDatabase();
+        if (database == null || !database.isOpen()) return;
+        try (Cursor cursor = database.rawQuery(SQL_QUOTED_ID, new String[]{sentId})) {
+            if (cursor.moveToFirst()) sendStatusReceipt(cursor.getString(0));
+        } catch (Throwable error) {
+            HookErrors.swallowed("BlueOnReplyHook", error);
         }
     }
 
@@ -623,13 +753,9 @@ public class BlueOnReplyHook extends BaseFeature {
 
     private void injectConversationMenuItem(Menu menu, Object conversation) {
         if (menu == null) return;
-        if (!isManualButtonEnabled()) {
-            menu.removeItem(MENU_SEND_BLUE_TICK);
-            return;
-        }
-        if (menu.findItem(MENU_SEND_BLUE_TICK) != null) return;
+        if (!ChatReceiptMenu.needsChatAction(menu, isManualButtonEnabled())) return;
 
-        MenuItem item = menu.add(Menu.NONE, MENU_SEND_BLUE_TICK, Menu.NONE, UiText.get(R.string.waex_ui_send_blue_tick, "Send blue tick"));
+        MenuItem item = menu.add(Menu.NONE, ChatReceiptMenu.CHAT, Menu.NONE, UiText.get(R.string.waex_ui_send_blue_tick, "Send blue tick"));
         Drawable icon = MenuIconLoader.load(context, "ic_waex_mark_read");
         if (icon == null) {
             int iconId = context.getResources().getIdentifier(
@@ -642,31 +768,34 @@ public class BlueOnReplyHook extends BaseFeature {
                 ? MenuItem.SHOW_AS_ACTION_ALWAYS : MenuItem.SHOW_AS_ACTION_NEVER);
         item.setOnMenuItemClickListener(clicked -> {
             String jid = resolveConversationJid(conversation);
-            int sent = jid == null ? 0 : sendPendingReadJobs(jid);
             Context toastContext = conversation instanceof Context
                     ? (Context) conversation : context;
-            Toast.makeText(toastContext,
-                    jid == null ? UiText.get(R.string.waex_l10n_recipient_unconfirmed, "Cannot verify chat recipient")
-                            : (sent > 0 ? UiText.get(R.string.waex_ui_blue_tick_sent, "Seen sent") : UiText.get(R.string.waex_ui_no_hidden_read_receipt_to_send, "No hidden read receipt to send")),
-                    Toast.LENGTH_SHORT).show();
+            SEND_EXECUTOR.execute(() -> {
+                int sent = jid == null ? 0 : sendPendingReadJobs(jid);
+                String text;
+                if (jid == null) {
+                    text = UiText.get(R.string.waex_l10n_recipient_unconfirmed, "Cannot verify chat recipient");
+                } else if (sent == SEND_BLOCKED) {
+                    // Still withheld; the receipts stay owed until that setting is turned off.
+                    text = getPrivacy().isOn(PrivacyToggle.GHOST_MODE)
+                            ? UiText.get(R.string.waex_ui_managed_by_ghost_mode, "Managed by Ghost Mode")
+                            : UiText.get(R.string.waex_ui_hide_delivered_receipts, "Hide Delivered Receipts");
+                } else if (sent > 0) {
+                    text = UiText.get(R.string.sending_read_blue_tick, "Sending blue ticks…");
+                } else if (!PENDING_JOBS.snapshot(jid).isEmpty() || !UnsentReadLedger.owed(context, jid, 1).isEmpty()) {
+                    text = UiText.get(R.string.waex_ui_receipt_pending, "Read receipts still pending. Try again.");
+                } else {
+                    text = UiText.get(R.string.waex_ui_no_hidden_read_receipt_to_send, "No hidden read receipt to send");
+                }
+                MAIN.post(() -> Toast.makeText(toastContext, text, Toast.LENGTH_SHORT).show());
+            });
             return true;
         });
     }
 
+    /** The button sends receipts withheld by any privacy setting, so it only needs its own switch. */
     private boolean isManualButtonEnabled() {
-        if (!isHideBlueTicksEnabled()) return false;
-        Object value = prefs.getAll().get("seentick");
-        if (value instanceof Boolean) return (Boolean) value;
-        if (value instanceof Number) return ((Number) value).intValue() != 0;
-        if (value instanceof String) {
-            String text = (String) value;
-            return !text.isEmpty() && !"0".equals(text) && !"false".equalsIgnoreCase(text);
-        }
-        return false;
-    }
-
-    private boolean isHideBlueTicksEnabled() {
-        return isEnabled("hide_read_receipts", false) || isEnabled("hideread", false);
+        return getPrivacy().flag("seentick");
     }
 
     /** 1 = toolbar icon, 2 = overflow menu. Boolean legacy values migrate as toolbar mode. */

@@ -1,16 +1,12 @@
 [Added]
-- Added VirusTotal scan on every Stable Release for all APKs, this makes sure all APKs are safe to use. This will attach a VirusTotal badge/link on every release page for users to verify.
-- Revived Update Channels back into the project
-
+- Added Show Recording While Typing under Controls → Privacy. When enabled, others see a recording indicator while you type. Hide Typing and Ghost Mode still take priority.
 
 [Fixes]
-- Fixed Harmful App Error by play protect
-
+- Updated DexKit to 2.3.1 to fix crashes when loading some DEX files or shutting down the query pool.
+- Restored in-app Nightly update downloads after the project repository rename.
 
 [Improvements]
-- Migrate on-device transcription native libraries to on-demand download and provisioning
+- Improved compatibility with Android devices that use 16 KiB memory pages by aligning the bundled diagnostics, licensing, and Opus audio libraries.
 
-
-[Update Channels]
-Now you can install stable or nightly build of WAEX on top of each other without any issues.
-Contributors are always welcome to contribute to nightly branch of this project. 
+[Community contribution]
+- Thanks to @DemonPalace (#293), @TheKillerMax (#211 and #178), and @saeed-io (#296) for valuable contributions.

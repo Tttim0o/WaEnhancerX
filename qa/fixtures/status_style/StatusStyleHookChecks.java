@@ -126,8 +126,10 @@ public final class StatusStyleHookChecks {
         new PropsOverrideHook(CONTEXT, LOADER, prefs).hook();
         Method central = HostProps.class.getDeclaredMethod("central", Object.class, HostProps.class,
                 Integer.class, Object.class, Object.class, Object.class, int.class, boolean.class);
-        check(XposedBridge.hooks.size() == 1 && XposedBridge.hooks.containsKey(central),
-                "exact observed central resolver shape selected");
+        check(XposedBridge.hooks.keySet().equals(java.util.Set.of(central,
+                        DexSearchEngine.methods.get("waex_props_boolean_method"),
+                        DexSearchEngine.methods.get("waex_props_integer_method"))),
+                "exact central resolver and both available direct getters selected");
         PropsOverrideHook.INTEGERS.put(8522, 5); PropsOverrideHook.BOOLEANS.put(6285, true);
         Object[] call = {null, new HostProps(), null, null, null, null, 8522, false};
         check(after(central, 1, null, call).getResult().equals(5), "integer property overridden with integer");

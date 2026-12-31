@@ -43,11 +43,11 @@ object ReleaseIndex {
         val version = item.optString("version_name")
         if (!versionName.matches(version)) return null
         if (UpdateChannel.fromVersionName(version) != channel) return null
-        val computed = UpdateChannel.versionCodeOf(version) ?: return null
         val declared = item.optLong("version_code", -1L)
-        if (declared <= 0L || declared != computed) return null
         val tag = item.optString("tag").trim()
         if (tag.isEmpty() || ReleaseRepository.versionFromTag(tag) != version) return null
+        val taggedCode = ReleaseRepository.versionCodeFromTag(tag)
+        if (declared <= 0L || taggedCode <= 0L || declared != taggedCode) return null
 
         val assets = parseAssets(item.optJSONArray("assets"), version)
         if (assets.isEmpty()) return null
@@ -59,7 +59,7 @@ object ReleaseIndex {
             publishedAt = item.optString("published_at"),
             htmlUrl = item.optString("html_url").takeIf(ReleaseRepository::isAllowedReleasePageUrl).orEmpty(),
             assets = assets,
-            versionCode = computed,
+            versionCode = declared,
             commit = sha,
         )
     }

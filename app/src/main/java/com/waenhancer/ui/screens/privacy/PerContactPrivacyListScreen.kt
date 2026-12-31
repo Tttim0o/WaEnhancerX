@@ -628,16 +628,24 @@ private fun ContactPrivacyRow(
 ) {
     val colors = WaexTheme.colors
     val typography = WaexTheme.typography
+    val preferenceManager = LocalWaexPreferenceManager.current
 
     val phoneDisplay = contact.jid.substringBefore("@")
 
+    // A null rule follows the live global switch; a chip should reflect what is actually
+    // in effect for this contact right now, not only an explicit per-contact override.
+    val effectiveHideSeen = contact.hideSeen ?: preferenceManager.getBoolean("hide_read_receipts", false)
+    val effectiveHideTyping = contact.hideTyping ?: preferenceManager.getBoolean("typing_privacy", false)
+    val effectiveHideRecording = contact.hideRecording ?: preferenceManager.getBoolean("typing_privacy", false)
+    val effectiveAntiRevoke = contact.antiRevoke ?: preferenceManager.getBoolean("anti_revoke", false)
+
     // Define color codes for each active rule to show beautiful chips
-    val activeRulesList = remember(contact) {
+    val activeRulesList = remember(contact, effectiveHideSeen, effectiveHideTyping, effectiveHideRecording, effectiveAntiRevoke) {
         val list = mutableListOf<Pair<String, Color>>()
-        if (contact.hideSeen) list.add(UiText.get(R.string.waex_ui_seen, "Seen") to Color(0xFF1E88E5)) // Blue
-        if (contact.hideTyping) list.add(UiText.get(R.string.waex_ui_typing, "Typing") to Color(0xFF43A047)) // Green
-        if (contact.hideRecording) list.add(UiText.get(R.string.waex_ui_rec, "Rec") to Color(0xFFFB8C00)) // Orange
-        if (contact.antiRevoke) list.add(UiText.get(R.string.waex_ui_anti_revoke_feature, "Anti-Revoke") to Color(0xFFE53935)) // Red
+        if (effectiveHideSeen) list.add(UiText.get(R.string.waex_ui_seen, "Seen") to Color(0xFF1E88E5)) // Blue
+        if (effectiveHideTyping) list.add(UiText.get(R.string.waex_ui_typing, "Typing") to Color(0xFF43A047)) // Green
+        if (effectiveHideRecording) list.add(UiText.get(R.string.waex_ui_rec, "Rec") to Color(0xFFFB8C00)) // Orange
+        if (effectiveAntiRevoke) list.add(UiText.get(R.string.waex_ui_anti_revoke_feature, "Anti-Revoke") to Color(0xFFE53935)) // Red
         if (contact.freezeLastSeen) list.add(UiText.get(R.string.waex_ui_freeze, "Freeze") to Color(0xFF00ACC1)) // Teal
         list
     }

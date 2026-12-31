@@ -8,6 +8,7 @@
       "always_online",
       "freezelastseen",
       "ghostmode_t",
+      "typing_as_recording",
       "ghostmode_r"
     ]
   },
@@ -23,7 +24,8 @@
       "seentick",
       "hide_delivery_receipts",
       "hide_seen_receipts",
-      "hideonceseen"
+      "hideonceseen",
+      "seen_trace"
     ]
   },
   {
@@ -161,6 +163,13 @@
     "keys": [
       "download_view_once",
       "media_preview",
+      "tick_receipt_info",
+      "download_video_note",
+      "download_cover_photo",
+      "audio_speed_control",
+      "transcode_unsupported_aac",
+      "status_expiration_time",
+      "restore_stickers",
       "download_profile",
       "parallel_downloading"
     ]

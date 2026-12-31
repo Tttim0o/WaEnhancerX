@@ -31,6 +31,11 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.waenhancer.xposed.core.BaseFeature;
+import com.waenhancer.xposed.core.wa.WaMessage;
+import com.waenhancer.xposed.core.devkit.DexCacheManager;
+import com.waenhancer.xposed.features.conversation.ConversationRowBinding;
+import com.waenhancer.xposed.features.media.StatusDownloadHook;
+import com.waenhancer.xposed.core.wa.WaTargets;
 import com.waenhancer.xposed.utils.HookErrors;
 import com.waenhancer.xposed.utils.HostClassNames;
 import com.waenhancer.xposed.utils.HostFields;
@@ -71,6 +76,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import com.waenhancer.xposed.features.automation.PresenceToastsHook;
+import org.json.JSONObject;
 import java.lang.reflect.Constructor;
 import java.util.IdentityHashMap;
 import java.util.regex.Matcher;
@@ -137,12 +143,25 @@ public class AntiRevokeHook extends BaseFeature {
     private Class<?> messageKeyClass;
     /** WhatsApp's status-store key type, resolved independently from message keys. */
     private Class<?> statusKeyClass;
+    private StatusHookContract statusContract;
+    private Field statusPageIndex;
+    private Class<?> statusFragmentType;
     /** Maps WhatsApp's status model to its backing FMessage for playback decoration. */
     private Method statusToMessageMethod;
     private Class<?> statusModelClass;
     private volatile Object statusToMessageMapper;
     private volatile Field cachedFMessageKeyField;
     private volatile Field cachedKeyIdField;
+    /**
+     * True once the revoke method itself is hooked with a type-safe result. While true, incoming
+     * revokes never reach SQLite, so the database interception below stays out of the way; it
+     * only acts as a fallback on builds where the method hook could not be installed safely.
+     */
+    private volatile boolean messageRevokeHooked;
+    /** Same, for the status revoke manager. */
+    private volatile boolean statusRevokeHooked;
+    /** Builds WhatsApp's own "revoke not applied" value for the hooked method. */
+    private volatile BlockedResult blockedRevokeResult;
     /** Track previous getView hook so we can unhook on adapter change. */
     private volatile XC_MethodHook.Unhook previousGetViewHook;
     /** Track the currently hooked adapter and ListView. */
@@ -156,6 +175,7 @@ public class AntiRevokeHook extends BaseFeature {
     @Override
     public void hook() throws Throwable {
         DelMessageStore.getInstance(context).preloadAsync(() -> dispatchRealtimeRevokeUI("", 0L));
+        WaMessage.init(context, classLoader);
         initMessageClasses();
         hookBytecodeRevocation();
         hookStatusBytecodeRevocation();
@@ -186,6 +206,15 @@ public class AntiRevokeHook extends BaseFeature {
                     }
                 });
         hookListViewAdapter();
+        ConversationRowBinding.onRefresh(context, classLoader, (row, message) -> {
+            if (!isAntiRevokeEnabled() && !isPreserveOwnRevokeEnabled()) return;
+            String key = getOriginalOrCurrentKeyId(message);
+            long timestamp = getRevokedTimestamp(key);
+            if (timestamp <= 0 || HideAntiRevokeProFeature.isRevealed(key)
+                    || HideAntiRevokeProFeature.isHiddenForActiveConversation(prefs)) return;
+            row.setTag(TAG_KEY_ID, key);
+            decorateRevokedRow(row, timestamp);
+        });
         hookStatusPlaybackUI();
     }
 
@@ -260,33 +289,62 @@ public class AntiRevokeHook extends BaseFeature {
 
     // ─── Bytecode revocation hook ────────────────────────────────────────
 
+    /** The event key identifies the revoke itself. The host builds the target key
+     * from a String on the control-message subtype, separate from the base key. */
+    @Nullable
+    private Field resolveRevokeTarget(Method method) {
+        try {
+            Field result = DexCacheManager.getInstance(context).getField(classLoader,
+                    "waex_revoke_target_id_v1", () -> {
+                        Class<?> base = WaMessage.messageClass();
+                        if (base == null) return null;
+                        DexSearchEngine engine = DexSearchEngine.getInstance();
+                        if (engine.getBridge() == null) engine.initialize(context);
+                        if (engine.getBridge() == null) return null;
+                        MethodData data = engine.getBridge().getMethodData(method);
+                        if (data == null) return null;
+                        Field selected = null;
+                        for (var access : data.getUsingFields()) {
+                            if (!String.class.getName().equals(access.getField().getTypeName())) continue;
+                            Field candidate = access.getField().getFieldInstance(classLoader);
+                            Class<?> owner = candidate.getDeclaringClass();
+                            if (owner == base || !base.isAssignableFrom(owner)
+                                    || Modifier.isStatic(candidate.getModifiers())) continue;
+                            if (selected != null && !selected.equals(candidate)) return null;
+                            selected = candidate;
+                        }
+                        return selected;
+                    });
+            if (result != null) result.setAccessible(true);
+            return result;
+        } catch (Throwable error) {
+            HookErrors.swallowed("AntiRevokeHook", error);
+            return null;
+        }
+    }
+
+    @Nullable
+    private String revokeTargetId(Object event, @Nullable Field target) throws IllegalAccessException {
+        if (target != null && target.getDeclaringClass().isInstance(event)) {
+            String value = (String) target.get(event);
+            return value == null || value.trim().isEmpty() ? null : value;
+        }
+        return extractKeyIdFromFMessage(event);
+    }
+
     private void hookBytecodeRevocation() {
         try {
-            Method revokeMethod = DexSearchEngine.getInstance().findMethodWithCache(
-                    context, classLoader, "waex_core_msgstore_revoke",
-                    (bridge, loader) -> {
-                        String[] anchors = {
-                                "msgstore/edit/revoke",
-                                "msgstore/add/revoke",
-                                "CoreMessageStore/revoke",
-                                "RevokeMessageStore/revoke",
-                                "revoke_message"
-                        };
-                        for (String anchor : anchors) {
-                            try {
-                                MethodData data = bridge.findMethod(FindMethod.create()
-                                        .matcher(MethodMatcher.create().usingStrings(anchor))
-                                ).firstOrNull();
-                                if (data != null) {
-                                    Method m = data.getMethodInstance(loader);
-                                    if (m.getParameterTypes().length >= 1) return m;
-                                }
-                            } catch (Throwable ignored) { HookErrors.swallowed("AntiRevokeHook", ignored); }
-                        }
-                        return null;
-                    });
-
+            // The two anchors WhatsApp itself logs from the revoke path. No speculative
+            // fallbacks: blocking a wrongly matched method is how revokes used to crash.
+            Method revokeMethod = WaTargets.revokeMessage(context, classLoader);
+            blockedRevokeResult = BlockedResult.prepare(context, classLoader, revokeMethod);
+            if (blockedRevokeResult == null) {
+                XposedBridge.log(TAG + " Revoke result type " + revokeMethod.getReturnType().getName()
+                        + " has no safe blocked value; using the database fallback");
+                revokeMethod = null;
+            }
             if (revokeMethod != null) {
+                final Field targetField = resolveRevokeTarget(revokeMethod);
                 XposedBridge.hookMethod(revokeMethod, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
@@ -294,13 +352,21 @@ public class AntiRevokeHook extends BaseFeature {
                         if (!isAntiRevokeEnabled() && !isPreserveOwnRevokeEnabled()) return;
 
                         try {
-                            Object fMessage = (param.args != null && param.args.length > 0) ? param.args[0] : null;
+                            Object fMessage = null;
+                            if (param.args != null) {
+                                for (Object arg : param.args) {
+                                    if (WaMessage.isMessage(arg)) { fMessage = arg; break; }
+                                }
+                                if (fMessage == null && param.args.length > 0) fMessage = param.args[0];
+                            }
                             if (fMessage == null) return;
 
-                            Boolean fromMe = extractIsFromMe(fMessage);
+                            // Typed key contract first, value-scanning extractors as backup.
+                            Boolean fromMe = WaMessage.isFromMe(fMessage);
+                            if (fromMe == null) fromMe = extractIsFromMe(fMessage);
                             if (fromMe == null) return;
 
-                            String keyId = extractKeyIdFromFMessage(fMessage);
+                            String keyId = revokeTargetId(fMessage, targetField);
                             if (keyId == null || keyId.isEmpty()) return;
 
                             if (fromMe) {
@@ -319,24 +385,26 @@ public class AntiRevokeHook extends BaseFeature {
                                     DelMessageStore.getInstance(context).insertMessage(null, keyId, now);
                                     dispatchRealtimeRevokeUI(keyId, now);
                                 }
-                                // Fall through — do NOT call setHandledResult / param.setResult.
+                                // Fall through: never set a result here.
                             } else {
                                 // Incoming message being revoked by the sender.
-                                if (!isAntiRevokeEnabled()) return;
+                                String senderJid = extractSenderJid(fMessage);
+                                if (!isAntiRevokeEnabledFor(senderJid)) return;
                                 long now = System.currentTimeMillis();
                                 REVOKED_MESSAGES.put(keyId, now);
                                 DelMessageStore.getInstance(context).insertMessage(null, keyId, now);
                                 dispatchRealtimeRevokeUI(keyId, now);
-                                showDeletedMessageToast(extractSenderJid(fMessage));
+                                showDeletedMessageToast(senderJid, isGroupChat(fMessage));
                                 // Keep the original incoming message row. The anti-revoke
                                 // indicator is rendered from the persisted key below.
-                                setHandledResult(param);
+                                param.setResult(blockedRevokeResult.create());
                             }
                         } catch (Throwable t) {
                             XposedBridge.log(TAG + " Error extracting key from bytecode revoke: " + t.getClass().getSimpleName());
                         }
                     }
                 });
+                messageRevokeHooked = true;
             }
         } catch (Throwable t) {
             XposedBridge.log(TAG + " Error hooking bytecode revoke: " + t.getClass().getSimpleName());
@@ -346,13 +414,15 @@ public class AntiRevokeHook extends BaseFeature {
     private void hookStatusBytecodeRevocation() {
         try {
             statusKeyClass = DexSearchEngine.getInstance().findClassWithCache(
-                    context, classLoader, "waex_status_key_class_v3",
+                    context, classLoader, "waex_status_key_class_v4",
                     (bridge, loader) -> {
                         Class<?> selected = null;
                         for (ClassData data : bridge.findClass(FindClass.create()
                                 .matcher(ClassMatcher.create()
                                         .addUsingString("Key(id=", StringMatchType.Contains)
-                                        .addUsingString("senderJid", StringMatchType.Contains)))) {
+                                        // MessageKey also exposes senderJidRowId but has no remote chat field.
+                                        .addUsingString("senderJid=", StringMatchType.Contains)
+                                        .addUsingString("remoteChatJid=", StringMatchType.Contains)))) {
                             Class<?> candidate = data.getInstance(loader);
                             if (!StatusHookContract.supportsKeyClass(candidate)) continue;
                             if (selected != null && selected != candidate) return null;
@@ -362,14 +432,14 @@ public class AntiRevokeHook extends BaseFeature {
                     });
 
             Method revokeStatusMethod = DexSearchEngine.getInstance().findMethodWithCache(
-                    context, classLoader, "waex_revoke_status_manager_v3",
+                    context, classLoader, "waex_revoke_status_manager_v4",
                     (bridge, loader) -> {
                         if (statusKeyClass == null) return null;
 
                         Set<Method> candidates = new LinkedHashSet<>();
                         for (ClassData managerData : bridge.findClass(FindClass.create()
                                 .matcher(ClassMatcher.create()
-                                        .addUsingString("RevokeStatusManager/failed", StringMatchType.Contains)))) {
+                                        .addUsingString("RevokeStatusManager/", StringMatchType.Contains)))) {
                             Class<?> current = managerData.getInstance(loader);
                             while (current != null && current != Object.class) {
                                 for (Method method : current.getDeclaredMethods()) {
@@ -384,6 +454,7 @@ public class AntiRevokeHook extends BaseFeature {
             final StatusHookContract contract =
                     StatusHookContract.resolveRevoke(revokeStatusMethod, statusKeyClass);
             if (contract != null) {
+                statusContract = contract;
                 XposedBridge.hookMethod(revokeStatusMethod, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
@@ -392,44 +463,86 @@ public class AntiRevokeHook extends BaseFeature {
                             StatusHookContract.Target target = contract.incomingTarget(param.args);
                             if (target == null) return;
 
+                            // A storage or toast failure must not let the host remove the status.
+                            param.setResult(contract.acknowledgement());
                             long now = System.currentTimeMillis();
                             REVOKED_MESSAGES.put(target.id, now);
                             DelMessageStore.getInstance(context).insertMessage(null, target.id, now);
-                            param.setResult(contract.acknowledgement());
-                            showDeletedStatusToast(resolveStatusSenderJid(
-                                    target.key, param.args != null ? param.args[0] : null));
+                            showDeletedStatusToast(resolveStatusSenderJid(target.key, target.metadata));
                         } catch (Throwable t) {
                             XposedBridge.log(TAG + " Error in status bytecode revoke hook: " + t.getClass().getSimpleName());
                         }
                     }
                 });
+                statusRevokeHooked = true;
+                XposedBridge.log(TAG + " Status revoke hook installed, arguments="
+                        + revokeStatusMethod.getParameterTypes().length);
+            } else {
+                XposedBridge.log(TAG + " Status manager unresolved, using database fallback");
             }
         } catch (Throwable t) {
             XposedBridge.log(TAG + " Error hooking status bytecode revoke: " + t.getClass().getSimpleName());
         }
     }
 
-    /** Completes an intercepted revoke with a value compatible with its runtime method. */
-    private void setHandledResult(@NonNull XC_MethodHook.MethodHookParam param) {
-        Class<?> returnType = ((Method) param.method).getReturnType();
-        if (returnType == boolean.class || returnType == Boolean.class) {
-            param.setResult(true);
-        } else if (returnType == byte.class || returnType == Byte.class) {
-            param.setResult((byte) 0);
-        } else if (returnType == short.class || returnType == Short.class) {
-            param.setResult((short) 0);
-        } else if (returnType == int.class || returnType == Integer.class) {
-            param.setResult(0);
-        } else if (returnType == long.class || returnType == Long.class) {
-            param.setResult(0L);
-        } else if (returnType == float.class || returnType == Float.class) {
-            param.setResult(0f);
-        } else if (returnType == double.class || returnType == Double.class) {
-            param.setResult(0d);
-        } else if (returnType == char.class || returnType == Character.class) {
-            param.setResult('\0');
-        } else {
-            param.setResult(null);
+    /**
+     * WhatsApp's own "revoke not applied" value for the hooked method's return type.
+     * Booleans and primitives get their neutral value; an object result is constructed with
+     * WhatsApp's "None" acknowledgement singletons (e.g. NoneIncomingAck). A return type that
+     * cannot be built safely yields no BlockedResult, and the method is then left unhooked:
+     * handing WhatsApp null where it expects a result object is what crashed revokes before.
+     */
+    static final class BlockedResult {
+        private final Object constant;
+        private final Constructor<?> constructor;
+        private final Object[] args;
+
+        private BlockedResult(Object constant, Constructor<?> constructor, Object[] args) {
+            this.constant = constant;
+            this.constructor = constructor;
+            this.args = args;
+        }
+
+        Object create() {
+            if (constructor == null) return constant;
+            try {
+                return constructor.newInstance(args);
+            } catch (Throwable t) {
+                return constant;
+            }
+        }
+
+        @Nullable
+        static BlockedResult prepare(@NonNull Context context, @NonNull ClassLoader loader, @NonNull Method method) {
+            Class<?> type = method.getReturnType();
+            if (type == void.class) return new BlockedResult(null, null, null);
+            if (type == boolean.class || type == Boolean.class) return new BlockedResult(Boolean.TRUE, null, null);
+            if (type == int.class || type == Integer.class) return new BlockedResult(0, null, null);
+            if (type == long.class || type == Long.class) return new BlockedResult(0L, null, null);
+            if (type.isPrimitive() || type.isInterface() || Modifier.isAbstract(type.getModifiers())) return null;
+            Constructor<?>[] constructors = type.getDeclaredConstructors();
+            if (constructors.length == 0) return null;
+            Constructor<?> constructor = constructors[0];
+            Class<?>[] params = constructor.getParameterTypes();
+            Object[] values = new Object[params.length];
+            for (int i = 0; i < params.length; i++) {
+                Class<?> p = params[i];
+                if (p == boolean.class) values[i] = false;
+                else if (p == int.class) values[i] = 0;
+                else if (p == long.class) values[i] = 0L;
+                else if (p.isPrimitive()) return null;
+                else if (p.isInterface()) {
+                    values[i] = WaTargets.noneInstanceOf(context, loader, p);
+                    if (values[i] == null) return null;
+                }
+            }
+            try {
+                constructor.setAccessible(true);
+                Object probe = constructor.newInstance(values);
+                return new BlockedResult(probe, constructor, values);
+            } catch (Throwable t) {
+                return null;
+            }
         }
     }
 
@@ -459,6 +572,8 @@ public class AntiRevokeHook extends BaseFeature {
                     // Handle Status table deletion
                     if (isStatusTable) {
                         if (!isAntiRevokeStatusEnabled()) return;
+                        // The status revoke manager hook handles this when installed.
+                        if (statusRevokeHooked) return;
                         // A whole-table cleanup has no identified revoke target.
                         if (where == null || where.trim().isEmpty()) return;
                         try {
@@ -475,7 +590,7 @@ public class AntiRevokeHook extends BaseFeature {
                                 // No sender identity was verified by this query.
                                 DelMessageStore.getInstance(context).insertMessage(null, keyId, now);
                             }
-                            showDeletedMessageToast(null);
+                            showDeletedStatusToast(null);
                         } catch (Throwable t) {
                             // Query/close failures leave the host operation untouched. Once a
                             // verified plan suppresses it, marker failures must not delete the rows.
@@ -508,7 +623,11 @@ public class AntiRevokeHook extends BaseFeature {
                                 long senderJidRowId = cursor.isNull(4) ? 0L : cursor.getLong(4);
 
                                 if (msgType != 15 && keyId != null) {
-                                    boolean preserveIncoming = fromMe == 0 && isAntiRevokeEnabled();
+                                    // Incoming revokes are handled by the revoke-method hook when it is
+                                    // installed; this database path is only its fallback.
+                                    boolean preserveIncoming = fromMe == 0
+                                            && isAntiRevokeEnabledFor(resolveChatJid(db, chatRowId))
+                                            && !messageRevokeHooked;
                                     boolean preserveOwnRevoke = fromMe == 1 && isPreserveOwnRevokeEnabled();
 
                                     if (preserveIncoming) {
@@ -518,8 +637,9 @@ public class AntiRevokeHook extends BaseFeature {
                                         DelMessageStore.getInstance(context).insertMessage(String.valueOf(chatRowId), keyId, now);
                                         dispatchRealtimeRevokeUI(keyId, now);
                                         String senderJid = resolveJidRowId(db, senderJidRowId);
-                                        if (senderJid == null) senderJid = resolveChatJid(db, chatRowId);
-                                        showDeletedMessageToast(senderJid);
+                                        String chatJid = resolveChatJid(db, chatRowId);
+                                        if (senderJid == null) senderJid = chatJid;
+                                        showDeletedMessageToast(senderJid, isGroupJid(chatJid));
                                         param.setResult(0);
                                     } else if (preserveOwnRevoke) {
                                         // Own-message "delete for everyone" with preserve enabled:
@@ -573,7 +693,7 @@ public class AntiRevokeHook extends BaseFeature {
                     Integer fromMe = cv.getAsInteger("from_me");
 
                     boolean preserveIncoming = fromMe != null && fromMe == 0
-                            && isAntiRevokeEnabled();
+                            && isAntiRevokeEnabledFor(resolveSenderJid(db, cv)) && !messageRevokeHooked;
                     boolean preserveOwnRevoke = fromMe != null && fromMe == 1
                             && isPreserveOwnRevokeEnabled();
 
@@ -593,7 +713,7 @@ public class AntiRevokeHook extends BaseFeature {
                             } else if (preserveIncoming && alreadyPreserved) {
                                 // Incoming revokes have no outbound work to complete. Keep the
                                 // original row and discard only their local placeholder.
-                                showDeletedMessageToast(resolveSenderJid(db, cv));
+                                showDeletedMessageToast(resolveSenderJid(db, cv), isGroupInsert(db, cv));
                                 param.setResult(-1L);
                             } else if (preserveIncoming) {
                                 // Fallback: incoming type-15 not seen in delete hook yet.
@@ -602,7 +722,7 @@ public class AntiRevokeHook extends BaseFeature {
                                 REVOKED_MESSAGES.put(keyId, now);
                                 DelMessageStore.getInstance(context).insertMessage(null, keyId, now);
                                 dispatchRealtimeRevokeUI(keyId, now);
-                                showDeletedMessageToast(resolveSenderJid(db, cv));
+                                showDeletedMessageToast(resolveSenderJid(db, cv), isGroupInsert(db, cv));
                                 param.setResult(-1L);
                             }
                             // If neither: own message with preserve OFF — let WhatsApp write
@@ -675,8 +795,16 @@ public class AntiRevokeHook extends BaseFeature {
     }
 
     private void showDeletedMessageToast(@Nullable String senderJid) {
+        showDeletedMessageToast(senderJid, false);
+    }
+
+    private void showDeletedMessageToast(@Nullable String senderJid, boolean isGroup) {
         PresenceToastsHook.showDeletedMessageToast(
-                context, prefs, senderJid, uiHandler);
+                context, prefs, senderJid, uiHandler, isGroup);
+    }
+
+    private boolean isGroupJid(@Nullable String jid) {
+        return jid != null && jid.endsWith("@g.us");
     }
 
     private void showDeletedStatusToast(@Nullable String senderJid) {
@@ -708,6 +836,12 @@ public class AntiRevokeHook extends BaseFeature {
         if (jid != null) return jid;
         Long chatRowId = values.getAsLong("chat_row_id");
         return resolveChatJid(db, chatRowId != null ? chatRowId : 0L);
+    }
+
+    private boolean isGroupInsert(@NonNull SQLiteDatabase db, @NonNull ContentValues values) {
+        Long chatRowId = values.getAsLong("chat_row_id");
+        if (chatRowId == null) return false;
+        return isGroupJid(resolveChatJid(db, chatRowId));
     }
 
     @Nullable
@@ -749,6 +883,18 @@ public class AntiRevokeHook extends BaseFeature {
             if (!jid.contains("@broadcast")) return jid;
         }
         return candidates.isEmpty() ? null : candidates.iterator().next();
+    }
+
+    /** True when the FMessage/key graph carries a group JID anywhere within it. */
+    private boolean isGroupChat(@Nullable Object value) {
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        collectJids(value, 4,
+                Collections.newSetFromMap(new IdentityHashMap<>()),
+                candidates);
+        for (String jid : candidates) {
+            if (isGroupJid(jid)) return true;
+        }
+        return false;
     }
 
     private void collectJids(@Nullable Object value, int depth, @NonNull Set<Object> seen,
@@ -984,9 +1130,9 @@ public class AntiRevokeHook extends BaseFeature {
                                 }
 
                                 int pos = (int) p.args[0];
-                                Object item;
+                                Object item = ConversationRowBinding.message(row);
                                 try {
-                                    item = boundAdapter.getItem(pos);
+                                    if (item == null) item = boundAdapter.getItem(pos);
                                 } catch (Throwable t) {
                                     return;
                                 }
@@ -1034,8 +1180,8 @@ public class AntiRevokeHook extends BaseFeature {
                                             nativeRevokedRow = HideAntiRevokeProFeature.renderDeletedMessageRow(
                                                     row, item, keyId, deletedTs, classLoader);
                                         } catch (Throwable renderFailure) {
-                                            XposedBridge.log(TAG + " native show-as-deleted failed key="
-                                                    + keyId + " error=" + renderFailure.getClass().getSimpleName());
+                                            XposedBridge.log(TAG + " native show-as-deleted failed: "
+                                                    + renderFailure.getClass().getSimpleName());
                                         }
                                         if (nativeRevokedRow != null) {
                                             nativeRevokedRow.setTag(TAG_DECORATED, Boolean.TRUE);
@@ -1096,6 +1242,13 @@ public class AntiRevokeHook extends BaseFeature {
                             || p[1] != int.class) continue;
                     m.setAccessible(true);
                     XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                            if (hook.args == null || hook.args.length == 0 || hook.args[0] == null) return;
+                            try {
+                                Object view = XposedHelpers.getObjectField(hook.args[0], "itemView");
+                                if (view instanceof ViewGroup) resetRowDecoration((ViewGroup) view);
+                            } catch (Throwable ignored) { HookErrors.swallowed("AntiRevokeHook", ignored); }
+                        }
                         @Override protected void afterHookedMethod(MethodHookParam hook) {
                             if (!isAntiRevokeEnabled() && !isPreserveOwnRevokeEnabled()) return;
                             Activity activity = ActivityTracker.getCurrentActivity();
@@ -1106,18 +1259,23 @@ public class AntiRevokeHook extends BaseFeature {
                             try { itemView = (View) XposedHelpers.getObjectField(holder, "itemView"); }
                             catch (Throwable ignored) { HookErrors.swallowed("AntiRevokeHook", ignored); }
                             if (!(itemView instanceof ViewGroup)) return;
-                            Object message = null;
-                            if (hook.args.length > 1 && hook.args[1] instanceof Integer) {
+                            Object message = ConversationRowBinding.message((ViewGroup) itemView);
+                            if (message == null && hook.args.length > 1 && hook.args[1] instanceof Integer) {
                                 try {
-                                    Object candidate = XposedHelpers.callMethod(adapter, "getItem", (Integer) hook.args[1]);
+                                    Object candidate = XposedHelpers.callMethod(hook.thisObject, "getItem", (Integer) hook.args[1]);
                                     if (candidate != null && getOriginalOrCurrentKeyId(candidate) != null) message = candidate;
                                 } catch (Throwable ignored) { HookErrors.swallowed("AntiRevokeHook", ignored); }
                             }
-                            if (message == null) return;
+                            ViewGroup row = (ViewGroup) itemView;
                             String key = getOriginalOrCurrentKeyId(message);
+                            row.setTag(TAG_KEY_ID, key);
                             long ts = getRevokedTimestamp(key);
-                            if (key == null || ts <= 0) return;
-                            HideAntiRevokeProFeature.renderRecyclerBoundDeletedRow((ViewGroup) itemView, message, key, ts);
+                            if (key == null || ts <= 0 || HideAntiRevokeProFeature.isRevealed(key)) return;
+                            if (HideAntiRevokeProFeature.isHiddenForActiveConversation(prefs)) {
+                                HideAntiRevokeProFeature.renderRecyclerBoundDeletedRow(row, message, key, ts);
+                            } else {
+                                decorateRevokedRow(row, ts);
+                            }
                         }
                     });
                 }
@@ -1253,7 +1411,10 @@ public class AntiRevokeHook extends BaseFeature {
                     });
             }
 
-            if (playbackFragmentClass != null) {
+            statusFragmentType = playbackFragmentClass;
+            if (playbackFragmentClass != null && isAntiRevokeStatusEnabled()) {
+                statusPageIndex = StatusDownloadHook.findCurrentStatusIndexField(
+                        engine.getBridge(), playbackFragmentClass, classLoader);
             }
 
             // ── 2. Find status playback page-bind method via DexKit invokes & anchors ──
@@ -1369,7 +1530,8 @@ public class AntiRevokeHook extends BaseFeature {
                 Class<?> curr = fragmentClass;
                 while (curr != null && curr != Object.class) {
                     try {
-                        Method m = curr.getDeclaredMethod(name);
+                        Method m = name.equals("onHiddenChanged") || name.equals("setUserVisibleHint")
+                                ? curr.getDeclaredMethod(name, boolean.class) : curr.getDeclaredMethod(name);
                         if (excludeMethod == null || !m.equals(excludeMethod)) {
                             XposedBridge.hookMethod(m, buildStatusPageHook(name));
                         }
@@ -1476,6 +1638,10 @@ public class AntiRevokeHook extends BaseFeature {
             protected void afterHookedMethod(MethodHookParam param) {
                 if (!isAntiRevokeStatusEnabled()) return;
                 try {
+                    if (fragmentClass == null && statusFragmentType != null
+                            && !statusFragmentType.isInstance(param.thisObject)) return;
+                    if (("onHiddenChanged".equals(tag) && Boolean.TRUE.equals(param.args[0]))
+                            || ("setUserVisibleHint".equals(tag) && Boolean.FALSE.equals(param.args[0]))) return;
                     // Try to inspect arguments first (especially for static helper methods like refreshCurrentPageSubTitle)
                     String keyIdFromArgs = findRevokedStatusKey(param.args);
                     Object fragmentObj = param.thisObject;
@@ -1506,6 +1672,8 @@ public class AntiRevokeHook extends BaseFeature {
                         }
                     }
 
+                    String active = currentPageKey(fragmentObj);
+                    if (active != null) keyIdFromArgs = active;
                     if (keyIdFromArgs != null) {
                         long ts = getRevokedTimestamp(keyIdFromArgs);
                         if (ts > 0) {
@@ -1514,6 +1682,8 @@ public class AntiRevokeHook extends BaseFeature {
                             final Object targetObj = fragmentObj;
                             final Object[] finalArgs = param.args;
                             uiHandler.post(() -> {
+                                String current = currentPageKey(targetObj);
+                                if (current != null && !current.equals(finalKey)) return;
                                 TextView exactDate = findStatusDateTextView(targetObj, playbackViewClass);
                                 if (exactDate != null) {
                                     decorateRevokedStatusTextView(exactDate, finalTs);
@@ -1531,6 +1701,67 @@ public class AntiRevokeHook extends BaseFeature {
                 } catch (Throwable ignored) { HookErrors.swallowed("AntiRevokeHook", ignored); }
             }
         };
+    }
+
+    @Nullable
+    private String currentPageKey(@Nullable Object fragment) {
+        Field index = statusPageIndex;
+        if (index == null || !index.getDeclaringClass().isInstance(fragment)) return null;
+        try {
+            int position = index.getInt(fragment);
+            if (position < 0) return null;
+            String selected = null;
+            for (Class<?> c = fragment.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field field : HostFields.declared(c)) {
+                    if (Modifier.isStatic(field.getModifiers()) || !List.class.isAssignableFrom(field.getType())) continue;
+                    field.setAccessible(true);
+                    List<?> pages = (List<?>) field.get(fragment);
+                    if (pages == null || position >= pages.size()) continue;
+                    String id = boundKey(pages.get(position));
+                    if (id == null) continue;
+                    if (selected != null && !selected.equals(id)) return null;
+                    selected = id;
+                }
+            }
+            return selected;
+        } catch (Throwable error) {
+            HookErrors.swallowed("AntiRevokeHook", error);
+            return null;
+        }
+    }
+
+    /** Use the capture contract first. Never descend into a message's quoted message. */
+    @Nullable
+    private String boundKey(@Nullable Object item) {
+        if (item == null) return null;
+        String id = WaMessage.id(item);
+        if (id != null || WaMessage.isMessage(item)) return id;
+        if (statusContract != null && statusKeyClass.isInstance(item)) return statusContract.incomingId(item);
+        if (item instanceof View || item instanceof Context || item instanceof CharSequence
+                || item instanceof Number || item instanceof Boolean || item instanceof List) return null;
+        String match = null;
+        for (Class<?> c = item.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field field : HostFields.declared(c)) {
+                if (Modifier.isStatic(field.getModifiers())) continue;
+                Class<?> type = field.getType();
+                if (!(WaMessage.messageClass() != null && WaMessage.messageClass().isAssignableFrom(type))
+                        && !(statusContract != null && statusKeyClass.isAssignableFrom(type))
+                        && !(statusModelClass != null && statusModelClass.isAssignableFrom(type) && !statusModelClass.isInstance(item))
+                        && !(messageKeyClass != null && messageKeyClass.isAssignableFrom(type))) continue;
+                try {
+                    field.setAccessible(true);
+                    Object nested = field.get(item);
+                    String candidate = WaMessage.id(nested);
+                    if (candidate == null && statusContract != null) candidate = statusContract.incomingId(nested);
+                    if (candidate == null && statusModelClass != null && !statusModelClass.isInstance(item)
+                            && statusModelClass.isInstance(nested)) candidate = boundKey(nested);
+                    if (candidate == null) continue;
+                    if (match != null && !match.equals(candidate)) return null;
+                    match = candidate;
+                } catch (IllegalAccessException ignored) { HookErrors.swallowed("AntiRevokeHook", ignored); }
+            }
+        }
+        return match;
     }
 
     /** Finds the revoked key in the binder arguments without recursively walking the UI model. */
@@ -1666,7 +1897,8 @@ public class AntiRevokeHook extends BaseFeature {
             // Otherwise a previous status could be decorated using stale data.
             String pendingDbKey = StatusKeyHandoff.consume();
             // Priority 1: extract from fragment fields (status-specific strict scan)
-            String keyId = extractStatusKeyIdFromFragment(fragment);
+            String keyId = currentPageKey(fragment);
+            if (keyId == null) keyId = extractStatusKeyIdFromFragment(fragment);
 
             // Priority 2: most recent unconsumed DB key from this thread
             if (keyId == null) {
@@ -1800,11 +2032,15 @@ public class AntiRevokeHook extends BaseFeature {
      */
     private void applyStatusDecoration(Object fragment, String keyId, long ts) {
         try {
+            String activeKey = currentPageKey(fragment);
+            if (activeKey != null && !activeKey.equals(keyId)) return;
             View root = extractFragmentRootView(fragment);
             if (root == null) {
                 // Retry once after delay — view may not be attached yet
                 uiHandler.postDelayed(() -> {
                     try {
+                        String current = currentPageKey(fragment);
+                        if (current != null && !current.equals(keyId)) return;
                         View r = extractFragmentRootView(fragment);
                         if (r != null) doApplyStatusDecoration(r, keyId, ts);
                     } catch (Throwable ignored) { HookErrors.swallowed("AntiRevokeHook", ignored); }
@@ -2431,6 +2667,9 @@ public class AntiRevokeHook extends BaseFeature {
     @Nullable
     private String extractKeyIdFromFMessage(@Nullable Object fMessageObj) {
         if (fMessageObj == null) return null;
+        String exact = boundKey(fMessageObj);
+        if (exact != null) return exact;
+        if (statusKeyClass != null && statusKeyClass.isInstance(fMessageObj) && statusContract != null) return null;
         try {
             Class<?> objClass = fMessageObj.getClass();
             Integer misses = S_KEYLESS_CLASS_MISSES.get(objClass);
@@ -2531,12 +2770,26 @@ public class AntiRevokeHook extends BaseFeature {
         return isEnabled("anti_revoke", false);
     }
 
+    /**
+     * Same decision as {@link #isAntiRevokeEnabled()}, but an explicit per-contact "AntiRevoke"
+     * rule (set from either the native Custom Privacy sheet or the app's per-contact screen)
+     * overrides the global switch for that one chat. Was previously stored but never read here.
+     */
+    private boolean isAntiRevokeEnabledFor(@Nullable String chatJid) {
+        boolean global = isAntiRevokeEnabled();
+        if (chatJid == null) return global;
+        JSONObject rule = CustomPrivacyHook.getContactPrivacy(context, prefs, chatJid);
+        if (rule == null || !rule.has("AntiRevoke")) return global;
+        return rule.optBoolean("AntiRevoke", global);
+    }
+
     private boolean isPreserveOwnRevokeEnabled() {
         return isEnabled("preserve_own_revoke", false);
     }
 
     private boolean isAntiRevokeStatusEnabled() {
-        return isEnabled("antirevokestatus", false);
+        // The Privacy UI stores this setting as STRING "1" / "0".
+        return getPrivacy().flag("antirevokestatus");
     }
 
     private boolean isColorDeletedMessagesEnabled() {

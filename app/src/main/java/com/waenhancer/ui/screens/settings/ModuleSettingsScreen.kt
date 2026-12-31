@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +63,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.waenhancer.app.BuildConfig
@@ -213,6 +215,15 @@ fun ModuleSettingsScreen() {
                         subtitle = stringResource(R.string.update_settings_desc),
                         showDivider = true,
                         onClick = { navController.navigateTo(Screen.UpdateSettings) }
+                    )
+
+                    SettingsRowItem(
+                        icon = Icons.Rounded.SettingsBackupRestore,
+                        iconTint = colors.onSurfaceVariant,
+                        title = "Backup app settings",
+                        subtitle = "Export one WhatsApp's settings and restore them into another",
+                        showDivider = true,
+                        onClick = { navController.navigateTo(Screen.TargetPrefsBackup) }
                     )
 
                     SettingsRowItem(
@@ -535,22 +546,32 @@ private fun HeroEngineCard(
                     )
                 }
 
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Surface(
                     shape = WaexTheme.radius.buttonShape,
                     color = colors.primary.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Text(
                         text = "v$version",
                         style = typography.labelSm,
                         fontWeight = FontWeight.Bold,
                         color = colors.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
-                ReleaseKindChip(versionName = version, modifier = Modifier.padding(start = 6.dp))
+                ReleaseKindChip(versionName = version)
             }
-
         }
     }
 }

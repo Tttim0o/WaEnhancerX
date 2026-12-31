@@ -26,6 +26,25 @@ corruption, duplicate ZIP members, ABI mismatches, and CLI exit codes. Synthetic
 ELF containers do not execute native code. Public CI uses these synthetic inputs
 only; do not commit APKs, extracted libraries, signing material, or private code.
 
+## Diagnostic and on-demand libraries
+
+The app links `waexdiag` with 16 KiB maximum and common page sizes under
+NDK r27. Inspect the packaged `libwaexdiag.so` entries for both arm64-v8a
+and x86_64. These flags only affect this CMake target.
+
+Before publishing the ARM64 transcription libraries, check the directory
+produced by `scripts/build-transcription-libs.sh`, including `manifest.csv`:
+
+```sh
+python3 qa/audit_on_demand_native.py /path/to/downloaded-libs --json
+python3 qa/test_audit_on_demand_native.py
+```
+
+The auditor checks the complete file inventory, sizes, MD5 and SHA-256
+against the local manifest, then checks ARM64 ELF load segments. Exit 1
+indicates alignment findings and exit 2 indicates invalid input. Verify
+manifest provenance and test loading on a device separately.
+
 ## Release acceptance
 
 1. Audit the exact final APKs and retain their SHA-256 identities with the report.

@@ -28,12 +28,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -127,6 +129,7 @@ import com.waenhancer.ui.screens.settings.HookingModeHelpScreen
 import com.waenhancer.ui.screens.settings.UpdateSettingsScreen
 import com.waenhancer.ui.screens.settings.GetVersionScreen
 import com.waenhancer.ui.screens.settings.InstallFromStorageScreen
+import com.waenhancer.ui.screens.settings.TargetPrefsBackupScreen
 import com.waenhancer.ui.screens.settings.SupportedVersionsScreen
 import com.waenhancer.ui.screens.settings.BootloaderSpooferScreen
 import android.app.Activity
@@ -153,6 +156,7 @@ import com.waenhancer.ui.screens.settings.CallRecordingSettingsScreen
 import com.waenhancer.ui.screens.settings.FilterItemsScreen
 import com.waenhancer.ui.screens.settings.FloatingBottomBarCustomizerScreen
 import com.waenhancer.ui.screens.settings.NativeFloatingNavigationScreen
+import com.waenhancer.ui.screens.settings.BubbleColorsScreen
 import com.waenhancer.ui.screens.settings.StylesSettingsScreen
 import com.waenhancer.update.UpdateCheckCoordinator
 import com.waenhancer.utils.ContactNameResolver
@@ -524,7 +528,7 @@ fun MainContainerScreen() {
                                             .size(42.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                     )
-                                    Column {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "WaEnhancerX",
                                             style = typography.titleMd,
@@ -532,15 +536,18 @@ fun MainContainerScreen() {
                                             color = colors.onSurface
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "v${BuildConfig.VERSION_NAME}",
+                                            style = typography.bodySm,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = "v${BuildConfig.VERSION_NAME}",
-                                                style = typography.bodySm,
-                                                color = colors.onSurfaceVariant
-                                            )
                                             ReleaseKindChip(versionName = BuildConfig.VERSION_NAME)
 
                                             // License Plan Chip inside Drawer Header
@@ -577,7 +584,9 @@ fun MainContainerScreen() {
                                                     style = typography.labelSm,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = chipText,
-                                                    fontSize = 10.sp
+                                                    fontSize = 10.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
                                         }
@@ -914,9 +923,9 @@ fun MainContainerScreen() {
                         color = colors.surface,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(72.dp)
+                            .heightIn(min = 72.dp)
                     ) {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                             val totalWidth = maxWidth
                             val columnWidth = totalWidth / 5
                             // Match the indicator to the 40.dp icon slot rather than the
@@ -946,7 +955,10 @@ fun MainContainerScreen() {
                             )
 
                             Row(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 72.dp)
+                                    .height(IntrinsicSize.Min),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceAround
                             ) {
@@ -977,6 +989,7 @@ fun MainContainerScreen() {
                                                     pagerState.animateScrollToPage(pageIndex)
                                                 }
                                             }
+                                            .padding(horizontal = 4.dp, vertical = 6.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier.size(width = 64.dp, height = 32.dp),
@@ -1096,23 +1109,10 @@ fun MainContainerScreen() {
                                         contactPrivacyList.clear()
                                     },
                                     onUpdateContact = { updated ->
-                                        val idx = contactPrivacyList.indexOfFirst { it.id == updated.id }
-                                        if (idx >= 0) contactPrivacyList[idx] = updated
                                         try {
-                                            val json = JSONObject().apply {
-                                                put("name", updated.name)
-                                                put("HideSeen", updated.hideSeen)
-                                                put("HideTyping", updated.hideTyping)
-                                                put("HideRecording", updated.hideRecording)
-                                                put("AntiRevoke", updated.antiRevoke)
-                                                put("FreezeLastSeen", updated.freezeLastSeen)
-                                                put("BlockCall", updated.freezeLastSeen)
-                                                put("scope", updated.scope)
-                                            }
-                                            val jsonStr = json.toString()
-                                            preferenceManager.putString("${updated.id}_privacy", jsonStr)
-                                            preferenceManager.putString("${updated.jid}_privacy", jsonStr)
-                                            preferenceManager.putString("per_contact_rules_${updated.jid}", jsonStr)
+                                            saveContactPrivacy(preferenceManager, updated)
+                                            val idx = contactPrivacyList.indexOfFirst { it.id == updated.id }
+                                            if (idx >= 0) contactPrivacyList[idx] = updated
                                         } catch (_: Throwable) {}
                                     }
                                 )
@@ -1143,23 +1143,10 @@ fun MainContainerScreen() {
                                 contactPrivacyList.clear()
                             },
                             onUpdateContact = { updated ->
-                                val idx = contactPrivacyList.indexOfFirst { it.id == updated.id }
-                                if (idx >= 0) contactPrivacyList[idx] = updated
                                 try {
-                                    val json = JSONObject().apply {
-                                        put("name", updated.name)
-                                        put("HideSeen", updated.hideSeen)
-                                        put("HideTyping", updated.hideTyping)
-                                        put("HideRecording", updated.hideRecording)
-                                        put("AntiRevoke", updated.antiRevoke)
-                                        put("FreezeLastSeen", updated.freezeLastSeen)
-                                        put("BlockCall", updated.freezeLastSeen)
-                                        put("scope", updated.scope)
-                                    }
-                                    val jsonStr = json.toString()
-                                    preferenceManager.putString("${updated.id}_privacy", jsonStr)
-                                    preferenceManager.putString("${updated.jid}_privacy", jsonStr)
-                                    preferenceManager.putString("per_contact_rules_${updated.jid}", jsonStr)
+                                    saveContactPrivacy(preferenceManager, updated)
+                                    val idx = contactPrivacyList.indexOfFirst { it.id == updated.id }
+                                    if (idx >= 0) contactPrivacyList[idx] = updated
                                 } catch (_: Throwable) {}
                             }
                         )
@@ -1340,6 +1327,7 @@ fun WaexAppNavigation(
         Screen.ReportedIssues -> ReportedIssuesScreen()
         Screen.ReportIssue -> ReportIssueScreen()
         Screen.ModuleSettings -> ModuleSettingsScreen()
+        Screen.TargetPrefsBackup -> TargetPrefsBackupScreen()
         Screen.HookingModeHelp -> HookingModeHelpScreen()
         Screen.UpdateSettings -> UpdateSettingsScreen()
         Screen.SupportedVersions -> SupportedVersionsScreen()
@@ -1353,6 +1341,7 @@ fun WaexAppNavigation(
         Screen.ManageDevices -> ManageDevicesScreen()
         Screen.FloatingBottomBarCustomizer -> FloatingBottomBarCustomizerScreen()
         Screen.NativeFloatingNavigation -> NativeFloatingNavigationScreen()
+        Screen.BubbleColors -> BubbleColorsScreen()
         Screen.FilterItems -> FilterItemsScreen()
         Screen.CustomAbProps -> CustomAbPropsScreen(
             prefs = preferenceManager,
@@ -1375,15 +1364,57 @@ data class ContactPrivacy(
     val id: String,
     val name: String,
     val jid: String,
-    val hideSeen: Boolean = false,
-    val hideTyping: Boolean = false,
-    val hideRecording: Boolean = false,
-    val antiRevoke: Boolean = false,
+    // null means "no override here: follow the live global switch", matching how
+    // CustomPrivacyHook/PrivacyPrefs resolve these rules (rule.has(key) ? rule : global).
+    val hideSeen: Boolean? = null,
+    val hideTyping: Boolean? = null,
+    val hideRecording: Boolean? = null,
+    val antiRevoke: Boolean? = null,
     val freezeLastSeen: Boolean = false,
     val scope: String = "always", // "always" | "scheduled" | "temporary"
     val startHour: Int = 9,
     val endHour: Int = 18
 )
+
+/** Update only the controls owned by the manager's per-contact editor. */
+private fun saveContactPrivacy(preferenceManager: WaexPreferenceManager, updated: ContactPrivacy) {
+    // Match CustomPrivacyHook's existing first-non-null precedence. Read at save
+    // time so a call/status rule changed after opening this editor is preserved.
+    // A malformed authoritative document must fail before any preference write.
+    val currentRules = preferenceManager.getString("${updated.id}_privacy", null)
+        ?: preferenceManager.getString("${updated.jid}_privacy", null)
+        ?: preferenceManager.getString("per_contact_rules_${updated.jid}", null)
+    val json = if (currentRules == null) org.json.JSONObject() else org.json.JSONObject(currentRules)
+    if (!json.has("name")) json.put("name", updated.name)
+
+    fun applyOverride(key: String, value: Boolean?) {
+        // A null value is not an override: omit the key so this contact keeps
+        // following the global switch, instead of forcing an explicit false forever.
+        if (value == null) json.remove(key) else json.put(key, value)
+    }
+    applyOverride("HideSeen", updated.hideSeen)
+    applyOverride("HideTyping", updated.hideTyping)
+    applyOverride("HideRecording", updated.hideRecording)
+    applyOverride("AntiRevoke", updated.antiRevoke)
+    // This legacy field has no global fallback of its own; it is only ever explicit.
+    json.put("FreezeLastSeen", updated.freezeLastSeen)
+    json.put("scope", updated.scope)
+
+    val overrideKeys = listOf("HideSeen", "HideTyping", "HideRecording", "AntiRevoke", "BlockCall")
+    val hasAnyOverride = overrideKeys.any { json.has(it) } || updated.freezeLastSeen || updated.scope != "always"
+    if (!hasAnyOverride) {
+        // Nothing left to override: drop the entry instead of keeping an empty one.
+        preferenceManager.remove("${updated.id}_privacy")
+        preferenceManager.remove("${updated.jid}_privacy")
+        preferenceManager.remove("per_contact_rules_${updated.jid}")
+        return
+    }
+
+    val jsonStr = json.toString()
+    preferenceManager.putString("${updated.id}_privacy", jsonStr)
+    preferenceManager.putString("${updated.jid}_privacy", jsonStr)
+    preferenceManager.putString("per_contact_rules_${updated.jid}", jsonStr)
+}
 
 fun loadContactPrivacyList(context: Context, preferenceManager: WaexPreferenceManager): List<ContactPrivacy> {
     val list = mutableListOf<ContactPrivacy>()
@@ -1411,11 +1442,11 @@ fun loadContactPrivacyList(context: Context, preferenceManager: WaexPreferenceMa
                         id = number,
                         name = resolvedName,
                         jid = jid,
-                        hideSeen = json.optBoolean("HideSeen", false),
-                        hideTyping = json.optBoolean("HideTyping", false),
-                        hideRecording = json.optBoolean("HideRecording", false),
-                        antiRevoke = json.optBoolean("AntiRevoke", false),
-                        freezeLastSeen = json.optBoolean("FreezeLastSeen", false) || json.optBoolean("BlockCall", false),
+                        hideSeen = if (json.has("HideSeen")) json.optBoolean("HideSeen") else null,
+                        hideTyping = if (json.has("HideTyping")) json.optBoolean("HideTyping") else null,
+                        hideRecording = if (json.has("HideRecording")) json.optBoolean("HideRecording") else null,
+                        antiRevoke = if (json.has("AntiRevoke")) json.optBoolean("AntiRevoke") else null,
+                        freezeLastSeen = json.optBoolean("FreezeLastSeen", false),
                         scope = json.optString("scope", "always")
                     )
                 )

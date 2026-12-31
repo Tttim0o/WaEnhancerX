@@ -17,6 +17,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,7 +102,8 @@ fun MediaStatusHubScreen(targetEpoch: Int = 0) {
         listOf(
             "statusdowload", "status_downloader", "videoquality", "imagequality",
             "media_upload_quality", "send_audio_as_voice_status", "status_video_splitter", "file_size_spoofer",
-            "download_profile", "download_video_note",
+            "download_profile", "download_video_note_long_press", "download_video_note_button",
+            "tick_receipt_info", "download_video_note", "download_cover_photo", "audio_speed_control", "transcode_unsupported_aac", "status_expiration_time", "restore_stickers",
             "downloadviewonce", "download_view_once", "media_preview", "enable_media_preview",
             "parallel_downloading"
         )
@@ -156,6 +159,10 @@ fun MediaStatusHubScreen(targetEpoch: Int = 0) {
                 preferenceManager.getBoolean(storedKey, false)
             }
         }
+        if (key == "download_video_note_long_press") {
+            return preferenceManager.getBoolean(key, true) ||
+                !preferenceManager.getBoolean("download_video_note_button", false)
+        }
         val fallback = if (key == "send_audio_as_voice_status") {
             preferenceManager.getBoolean("voice_status_enhancement", false)
         } else false
@@ -194,7 +201,15 @@ fun MediaStatusHubScreen(targetEpoch: Int = 0) {
     }
 
     val updatePreference: (String, Boolean) -> Unit = { key, value ->
-        val changes = MediaQuickSettingPolicy.changesFor(key, value)
+        val changes = MediaQuickSettingPolicy.changesFor(key, value).toMutableMap()
+        if (key == "download_video_note_long_press" || key == "download_video_note_button") {
+            val hold = if (key == "download_video_note_long_press") value
+                else settingsState["download_video_note_long_press"] != false
+            val button = if (key == "download_video_note_button") value
+                else settingsState["download_video_note_button"] == true
+            changes["download_video_note_long_press"] = hold || !button
+            changes["download_video_note_button"] = button
+        }
         if (preferenceManager.putBooleans(changes)) {
             // Read back committed canonical values. Both switches and row click
             // handlers use settingsState, so never show a failed save as successful.
@@ -362,6 +377,24 @@ fun MediaStatusHubScreen(targetEpoch: Int = 0) {
                                         isUnlocked = isPro,
                                         modifier = Modifier.align(Alignment.TopEnd)
                                     )
+                                }
+                            }
+                            if (item.key == "download_video_note" && settingsState[item.key] == true) {
+                                val hold = settingsState["download_video_note_long_press"] != false
+                                val button = settingsState["download_video_note_button"] == true
+                                Column(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .background(colors.surfaceContainerLow.copy(alpha = 0.6f), radius.defaultShape)
+                                        .padding(12.dp)
+                                ) {
+                                    Text(stringResource(R.string.video_note_save_modes),
+                                        style = typography.labelSm, color = colors.onSurfaceVariant)
+                                    VideoNoteMode(R.string.video_note_long_press, hold, !hold || button) {
+                                        updatePreference("download_video_note_long_press", it)
+                                    }
+                                    VideoNoteMode(R.string.video_note_show_button, button, !button || hold) {
+                                        updatePreference("download_video_note_button", it)
+                                    }
                                 }
                             }
                             if (item.key == "download_profile" && (settingsState[item.key] ?: false)) {
@@ -570,5 +603,21 @@ private data class MediaGroup(
 fun MediaStatusHubScreenPreview() {
     WaexTheme {
         MediaStatusHubScreen()
+    }
+}
+
+@Composable
+private fun VideoNoteMode(label: Int, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(
+            value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange
+        ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            stringResource(label), modifier = Modifier.weight(1f).padding(end = 8.dp),
+            style = WaexTheme.typography.bodyMd, color = WaexTheme.colors.onSurface
+        )
+        StitchSwitch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

@@ -16,17 +16,18 @@ def check(cond, msg):
         failures.append(msg)
 
 
-REPO = "https://github.com/Xposed-Modules-Repo/com.waenhancer/releases/download"
+MODULE_REPO = "Xposed-Modules-Repo/com.waenhancer"
 
 
-def release(tag, version, digest="a" * 64, draft=False, url=None):
+def release(tag, version, digest="a" * 64, draft=False, url=None, repo=MODULE_REPO):
+    releases_url = f"https://github.com/{repo}/releases"
     return {
         "tag_name": tag, "draft": draft, "published_at": "2026-01-01T00:00:00Z",
-        "html_url": f"https://github.com/Xposed-Modules-Repo/com.waenhancer/releases/tag/{tag}",
+        "html_url": f"{releases_url}/tag/{tag}",
         "body": "[Fixes]\n- x",
         "assets": [{
             "name": f"WaEnhancerX-v{version}_release.apk",
-            "browser_download_url": url or f"{REPO}/{tag}/WaEnhancerX-v{version}_release.apk",
+            "browser_download_url": url or f"{releases_url}/download/{tag}/WaEnhancerX-v{version}_release.apk",
             "size": 10, "digest": f"sha256:{digest}" if digest else None,
         }],
     }
@@ -54,7 +55,26 @@ beta = b.build_channel("beta", rels)
 check([e["version_name"] for e in stable] == ["2.0.8"], f"stable entries {stable}")
 check(len(beta) == 1 and beta[0]["tag"] == "17109-1.7.1-beta-9", "duplicate beta prefers numeric tag")
 check(b.build_channel("nightly", rels) == [], "no nightlies")
+
+nightly_version = "2.1.0-nightly.12"
+nightly_repo = "WaEnhancerX/WaEnhancer"
+nightly_tag = f"20100503-{nightly_version}"
+official = release(nightly_tag, nightly_version, repo=nightly_repo)
+lookalike = release(nightly_tag, nightly_version, repo=f"{nightly_repo}-fork")
+entries = b.build_channel("nightly", [official])
+check(b.CHANNEL_REPOS["nightly"] == nightly_repo, "nightly fetch uses the canonical repository")
+check([asset["url"] for entry in entries for asset in entry["assets"]] ==
+      [official["assets"][0]["browser_download_url"]], "canonical nightly APK is indexed")
+check(b.build_channel("nightly", [lookalike]) == [], "similarly named repository is rejected")
+check([entry["version_code"] for entry in entries] == [20100503], "canonical nightly keeps published code")
+legacy = release(nightly_tag, nightly_version, repo="WaEnhancerX/WaEnhancerX")
+check(not b.build_channel("nightly", [legacy]), "new indexes exclude the previous repository")
+check(not b.build_channel("nightly", [release(nightly_tag, nightly_version)]),
+      "nightly assets cannot come from the module repository")
 check(stable[0]["version_code"] == 20008999 and stable[0]["assets"][0]["sha256"] == "a" * 64, "entry fields")
+
+check(b.classify("2.1.0-nightly.14", "20100503-2.1.0-nightly.14") == ("nightly", 20100503),
+      "numeric nightly tag preserves actual code")
 
 many = [release(f"{i}-1.0.{i % 100}-beta-{i}", f"1.0.{i % 100}-beta-{i}") for i in range(1, 100)]
 check(len(b.build_channel("beta", many)) <= b.MAX_ENTRIES, "entry cap")

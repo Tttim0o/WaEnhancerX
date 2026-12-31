@@ -49,9 +49,9 @@ public final class ReceiptStanzaRuntimeChecks {
         public Attribute(String key,Jid jid){this.key=key;this.value=null;this.jid=jid;}
     }
     public static final class Node {
-        public final String tag = "receipt";
+        public String tag = "receipt";
         public Attribute[] attributes;
-        public final Object[] children = {new Object(), new Object()};
+        public Node[] children = new Node[0];
         public final byte[] data = {1, 2, 3};
         boolean fail;
         Node(Attribute[] attributes) { this.attributes = attributes; }
@@ -89,11 +89,21 @@ public final class ReceiptStanzaRuntimeChecks {
         public ReadJob(String jid, String participant, String[] ids) {
             this.jid = jid; this.participant = participant; this.ids = ids;
         }
-        public void run() { executions++; }
+        Node outbound;
+        boolean ackFailed;
+        public void run() throws Throwable {
+            executions++;
+            if (outbound != null) XposedBridge.invoke(wire, WRITER, outbound, 0);
+            if (ackFailed) throw new IllegalStateException("ack failed");
+        }
         public boolean retry() { lifecycleCalls++; return true; }
     }
 
+    private static Method wire;
     public static final class Writer {
+        public void write(Node node, int flags) {
+            if (node.fail) throw new IllegalStateException("write failed");
+        }
         public int calls;
         public Message last;
         public void dispatch(Message message) { calls++; last = message; }
@@ -215,6 +225,8 @@ public final class ReceiptStanzaRuntimeChecks {
         generate = Generator.class.getMethod("generate", DeviceJid.class, Node.class);
         incoming = Incoming.class.getMethod("receive", IncomingMessage.class);
         execution = ReadJob.class.getMethod("run");
+        wire = Writer.class.getMethod("write", Node.class, int.class);
+        DexSearchEngine.methods.put("waex_wa_stanza_writer_v1", wire);
         dispatch = Writer.class.getMethod("dispatch", Message.class);
         constructor = ReadJob.class.getConstructor(String.class, String.class, String[].class);
         DexSearchEngine.classes.put("waex_protocol_tree_node_class", Node.class);
@@ -229,10 +241,12 @@ public final class ReceiptStanzaRuntimeChecks {
                 Delivery.class.getMethod("combined"));
         DexSearchEngine.methods.put("waex_delivery_anchor_ReadReceipts_sendDeliveryReceiptIfNotRetry",
                 Delivery.class.getMethod("ordinary"));
-        DexSearchEngine.methods.put("waex_played_batch_dispatch_v1",
+        DexSearchEngine.methods.put("waex_wa_send_played_receipts_v1",
                 Played.class.getMethod("dispatch", Set.class, boolean.class));
         new HideReceiptsHook(new Context(), ReceiptStanzaRuntimeChecks.class.getClassLoader(), PREFS).hook();
-        for (Method method : List.of(generate, incoming, execution, dispatch)) {
+        // The former ReadReceipts/sendReceiptForIncomingMessage hook was a no-op and is gone.
+        check(!XposedBridge.hooks.containsKey(incoming), "no-op incoming receipt hook must not be installed");
+        for (Method method : List.of(generate, execution, dispatch)) {
             check(XposedBridge.hooks.containsKey(method) && XposedBridge.hooks.get(method).size() == 1,
                     "production callback did not register once: " + method.getName());
         }
@@ -289,7 +303,11 @@ public final class ReceiptStanzaRuntimeChecks {
         scenario("contact-hide-delivery", () -> {
             CustomPrivacyHook.contacts.put(PERSON, new JSONObject().put("HideReceipt", true));
             expectReadHidden(node(null, PERSON, null, "delivery-id"), "inactive");
+            check(com.waenhancer.xposed.core.db.HideSeenStore.inserts==1,
+                    "hidden delivery must record the message as owing a read receipt");
             expectUntouched(node(null, OTHER, null, "other-id"));
+            check(com.waenhancer.xposed.core.db.HideSeenStore.inserts==1,
+                    "an untouched receipt must not be recorded");
         });
         scenario("contact-exceptions", () -> {
             PREFS.values.put("hide_read_receipts", true);
@@ -302,12 +320,50 @@ public final class ReceiptStanzaRuntimeChecks {
             CustomPrivacyHook.contacts.put(PERSON, new JSONObject().put("HideSeen", false).put("HideReceipt", false));
             expectReadHidden(node("read", PERSON, null, "read-id"), "inactive");
         });
+        scenario("read-write-and-ack", () -> {
+            int before = com.waenhancer.xposed.core.db.HideSeenStore.sentMarks;
+            ReadJob j = job(PERSON, null);
+            XposedBridge.invoke(execution, j);
+            for (Node n : new Node[]{node("read-self",PERSON,null,"fixture-id"),
+                    node("read",OTHER,null,"fixture-id"), node("read",PERSON,null,"wrong-id")}) {
+                j.outbound = n;
+                XposedBridge.invoke(execution, j);
+            }
+            j.outbound = node("read",PERSON,null,"fixture-id");
+            for (boolean failedWrite : new boolean[]{true,false}) {
+                j.outbound.fail = failedWrite;
+                j.ackFailed = !failedWrite;
+                try { XposedBridge.invoke(execution,j); throw new AssertionError("failure swallowed"); }
+                catch (IllegalStateException expected) {}
+            }
+            check(com.waenhancer.xposed.core.db.HideSeenStore.sentMarks == before, "unconfirmed receipt cleared");
+            j.ackFailed = false;
+            XposedBridge.invoke(execution, j);
+            check(com.waenhancer.xposed.core.db.HideSeenStore.sentMarks == before+1, "confirmed read still pending");
+        });
+        scenario("batched-linked-device-read", () -> {
+            int before = com.waenhancer.xposed.core.db.HideSeenStore.sentMarks;
+            ReadJob j = job(PERSON, null);
+            j.ids = new String[]{"fixture-id","second","omitted"};
+            j.outbound = node("read",PERSON.replace("@",":7@"),null,"fixture-id");
+            Node list = node(null,PERSON,null,"ignored");
+            list.tag = "list";
+            list.children = new Node[]{node(null,PERSON,null,"second"),node(null,PERSON,null,"unknown")};
+            for (Node child : list.children) child.tag = "item";
+            j.outbound.children = new Node[]{list};
+            XposedBridge.invoke(execution, j);
+            check(com.waenhancer.xposed.core.db.HideSeenStore.sentMarks == before+2,
+                    "batch must match only requested IDs present on wire");
+        });
         scenario("exact-explicit-read-grant", () -> {
             PREFS.values.put("hide_read_receipts", true);
             Object[] args = {new String[]{"allowed-id"}};
             HideReceiptsHook.allowExplicitReceiptIds(PERSON, args);
             try {
+                int sentBefore = com.waenhancer.xposed.core.db.HideSeenStore.sentMarks;
                 expectUntouched(node("read", PERSON, null, "allowed-id"));
+                check(com.waenhancer.xposed.core.db.HideSeenStore.sentMarks == sentBefore,
+                        "a generated receipt is still pending until sent");
                 expectReadHidden(node("read", PERSON, null, "other-id"), null);
                 expectReadHidden(node("read", OTHER, null, "allowed-id"), null);
                 PREFS.values.put("hide_delivery_receipts", true);
