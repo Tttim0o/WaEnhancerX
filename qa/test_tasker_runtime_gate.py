@@ -87,12 +87,20 @@ object ActivityTracker { var current: Activity? = null; fun getCurrentActivity()
 import java.lang.reflect.Method
 open class XC_MethodHook {
     open fun beforeHookedMethod(param: MethodHookParam) {}
-    class MethodHookParam(val args: Array<Any?>) { var result: Any? = null }
+    open fun afterHookedMethod(param: MethodHookParam) {}
+    class MethodHookParam(val args: Array<Any?>) {
+        var result: Any? = null
+        var thisObject: Any? = null
+    }
 }
 object XposedBridge {
     val hooks = mutableListOf<Pair<Method, XC_MethodHook>>()
+    val allMethodHooks = mutableListOf<Pair<String, XC_MethodHook>>()
     val logs = mutableListOf<String>()
     fun hookMethod(method: Method, callback: XC_MethodHook) { hooks.add(method to callback) }
+    fun hookAllMethods(clazz: Class<*>, methodName: String, callback: XC_MethodHook) {
+        allMethodHooks.add(methodName to callback)
+    }
     fun log(message: String) { logs.add(message) }
 }
 object XposedHelpers {
@@ -132,13 +140,57 @@ class FindMethod {
     "StringMatchType.kt": r'''package org.luckypray.dexkit.query.enums
 enum class StringMatchType { Contains }
 ''',
+    "ContentValues.kt": r'''package android.content
+class ContentValues {
+    val map = mutableMapOf<String, Any?>()
+    fun put(key: String, value: Int) { map[key] = value }
+    fun put(key: String, value: Long) { map[key] = value }
+    fun put(key: String, value: String) { map[key] = value }
+    fun getAsInteger(key: String): Int? = map[key] as? Int
+    fun getAsLong(key: String): Long? = when (val v = map[key]) {
+        is Long -> v
+        is Int -> v.toLong()
+        else -> null
+    }
+    fun getAsString(key: String): String? = map[key] as? String
+}
+''',
+    "Cursor.kt": r'''package android.database
+interface Cursor : java.io.Closeable {
+    fun moveToFirst(): Boolean
+    fun getString(index: Int): String?
+}
+class SimpleCursor(private val rows: List<Array<String?>>) : Cursor {
+    private var position = -1
+    override fun moveToFirst(): Boolean { position = 0; return rows.isNotEmpty() }
+    override fun getString(index: Int): String? = rows.getOrNull(position)?.getOrNull(index)
+    override fun close() {}
+}
+''',
+    "SQLiteDatabase.kt": r'''package android.database.sqlite
+import android.content.ContentValues
+import android.database.Cursor
+open class SQLiteDatabase {
+    var cursorFactory: ((String, Array<String>?) -> Cursor)? = null
+    var insertRowId: Long = 1L
+    fun insertWithOnConflict(table: String, nullColumnHack: String?, values: ContentValues,
+                             conflictAlgorithm: Int): Long = insertRowId
+    fun rawQuery(sql: String, selectionArgs: Array<String>?): Cursor =
+        cursorFactory?.invoke(sql, selectionArgs)
+            ?: throw UnsupportedOperationException("no cursor factory set")
+}
+''',
 }
 
 TEST = r'''package fixture
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.database.Cursor
+import android.database.SimpleCursor
+import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
@@ -163,7 +215,7 @@ class Environment(enabled: Boolean = true, sdk: Int = 35) {
     val context = Context()
     val activity = Activity()
     init {
-        XposedBridge.hooks.clear(); XposedBridge.logs.clear()
+        XposedBridge.hooks.clear(); XposedBridge.allMethodHooks.clear(); XposedBridge.logs.clear()
         XposedHelpers.reads = 0; XposedHelpers.onRead = null
         Handler.pending.clear(); ActivityTracker.current = activity
         Build.VERSION.SDK_INT = sdk; SystemClock.now = 10_000L
@@ -180,6 +232,23 @@ class Environment(enabled: Boolean = true, sdk: Int = 35) {
     fun request(action: String = TaskerIntegrationHook.ACTION_SEND_MESSAGE) {
         val intent = Intent(action).putExtra("number", "+1 555 123 4567").putExtra("message", "Draft for review")
         context.receivers.single().first.onReceive(context, intent)
+    }
+    fun outgoing(table: String = "message", fromMe: Int = 1, messageType: Int? = 0,
+                keyId: String? = "synthetic-sent-id", chatRowId: Long? = 42L,
+                chatJid: String? = "15551234567@s.whatsapp.net") {
+        val values = ContentValues().apply {
+            put("from_me", fromMe)
+            if (messageType != null) put("message_type", messageType)
+            if (keyId != null) put("key_id", keyId)
+            if (chatRowId != null) put("chat_row_id", chatRowId)
+        }
+        val db = SQLiteDatabase().apply {
+            cursorFactory = { _, _ -> SimpleCursor(if (chatJid != null) listOf(arrayOf(chatJid)) else emptyList()) }
+        }
+        val callback = XposedBridge.allMethodHooks.single { it.first == "insertWithOnConflict" }.second
+        val args: Array<Any?> = arrayOf(table, null, values, 0)
+        val param = XC_MethodHook.MethodHookParam(args).apply { thisObject = db }
+        callback.afterHookedMethod(param)
     }
 }
 private var total = 0
@@ -277,8 +346,38 @@ fun main() {
         val env = Environment(); env.activity.window!!.decorView.focused = false
         env.request(); Handler.drain(); check(env.activity.launches.isEmpty())
     }
+    test("enabled outgoing insert broadcasts the sent-message event") {
+        val env = Environment(); env.outgoing()
+        val event = env.context.broadcasts.single()
+        check(event.action == TaskerIntegrationHook.ACTION_MESSAGE_SENT)
+        check(event.extras == mapOf("jid" to "15551234567@s.whatsapp.net", "message_id" to "synthetic-sent-id"))
+    }
+    test("disabled outgoing insert is silent") {
+        val env = Environment(false); env.outgoing()
+        check(env.context.broadcasts.isEmpty())
+    }
+    test("incoming message insert (from_me=0) is not broadcast as sent") {
+        val env = Environment(); env.outgoing(fromMe = 0)
+        check(env.context.broadcasts.isEmpty())
+    }
+    test("revoke placeholder insert (message_type=15) is not broadcast as sent") {
+        val env = Environment(); env.outgoing(messageType = 15)
+        check(env.context.broadcasts.isEmpty())
+    }
+    test("unrelated table insert is ignored") {
+        val env = Environment(); env.outgoing(table = "other_table")
+        check(env.context.broadcasts.isEmpty())
+    }
+    test("status chat jid is excluded from the sent-message event") {
+        val env = Environment(); env.outgoing(chatJid = "status@broadcast")
+        check(env.context.broadcasts.isEmpty())
+    }
+    test("unresolved chat jid suppresses the sent-message event") {
+        val env = Environment(); env.outgoing(chatJid = null)
+        check(env.context.broadcasts.isEmpty())
+    }
     println("RESULT total=$total failed=$failures")
-    check(total == 18) { "Expected 18 complete callback scenarios" }
+    check(total == 25) { "Expected 25 complete callback scenarios" }
     check(failures == 0) { "$failures scenario(s) failed" }
 }
 '''
@@ -310,8 +409,8 @@ def execute(source_root, output, allow_failure):
     log = result.stdout + result.stderr
     (output / "tests.log").write_text(log, encoding="utf-8")
     summary = re.search(r"RESULT total=(\d+) failed=(\d+)", result.stdout)
-    if summary is None or int(summary[1]) != 18:
-        raise AssertionError("Fixture did not finish all 18 scenarios: " + log)
+    if summary is None or int(summary[1]) != 25:
+        raise AssertionError("Fixture did not finish all 25 scenarios: " + log)
     record = {
         "source_root": str(source_root),
         "sources": {str(path): hashlib.sha256((source_root / path).read_bytes()).hexdigest()

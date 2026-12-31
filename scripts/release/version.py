@@ -7,8 +7,9 @@ versionCode = (X * 10000 + Y * 100 + Z) * 1000 + slot
     beta     slot = 500 + n      (n in 1..498)
     stable   slot = 999
 
-For one base version X.Y.Z this orders nightly < beta < stable, and every
-pre-release of a later base version is greater than the stable of an earlier one.
+The legacy name-derived slots order nightly < beta < stable. Release workflows may
+raise the returned code above that legacy slot to preserve a globally monotonic
+installation path when channels are published in a different order.
 
 Usage:
     version.py --channel nightly --base 2.0.9 --counter 12 --sha 0123456789abcdef

@@ -58,6 +58,20 @@ class UpdateChannelTest {
         assertNull(ReleaseRepository.findUpdate(listOf(release("20003999-2.0.3")), legacy.versionName, legacy.versionCode, UpdateChannel.STABLE))
     }
 
+    @Test fun channelSwitchUsesPublishedCodes() {
+        val nightly = release("20100503-2.1.0-nightly.14")
+        val oldBeta = release("2.1.0-beta-2")
+        val newBeta = release("20100504-2.1.0-beta-3")
+        val installed = InstalledBuild.of("2.1.0-nightly.14+0123456", 20100503)
+        assertEquals(20100503L, installed.versionCode)
+        assertEquals(nightly, ReleaseRepository.findUpdate(listOf(nightly), oldBeta.version,
+            oldBeta.versionCode, UpdateChannel.NIGHTLY))
+        assertNull(ReleaseRepository.findUpdate(listOf(oldBeta), installed.versionName,
+            installed.versionCode, UpdateChannel.BETA))
+        assertEquals(newBeta, ReleaseRepository.findUpdate(listOf(newBeta), installed.versionName,
+            installed.versionCode, UpdateChannel.BETA))
+    }
+
     @Test fun updatesComeOnlyFromTheSelectedChannel() {
         val releases = listOf(release("2.0.9"), release("2.0.9-beta-3"), release("2.0.10-nightly.2"), release("2.0.8-nightly.5"))
         val user = InstalledBuild.of("2.0.8", 0)

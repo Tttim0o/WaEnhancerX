@@ -48,6 +48,11 @@ class PreservedMessageStore private constructor(context: Context) : SQLiteOpenHe
         }
     }
 
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<Runnable>()
+    fun notifyVaultChanged() { listeners.forEach { listener -> runCatching { listener.run() } } }
+    fun addChangeListener(listener: Runnable) { listeners.add(listener) }
+    fun removeChangeListener(listener: Runnable) { listeners.remove(listener) }
+
     data class StoredMessage @JvmOverloads constructor(
         val id: String,
         val jid: String,
@@ -150,6 +155,7 @@ class PreservedMessageStore private constructor(context: Context) : SQLiteOpenHe
             }
             val insertedId = db.insertWithOnConflict(TABLE_NAME, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             if (insertedId == -1L) return false
+            notifyVaultChanged()
 
             if (!chatName.isNullOrBlank() && !chatName.all { it.isDigit() }) {
                 try {

@@ -7,6 +7,11 @@ import android.Manifest
 import android.content.Context
 import android.net.Uri
 import android.provider.ContactsContract
+import com.waenhancer.licensing.features.vault.VaultMedia
+import com.waenhancer.licensing.features.vault.VaultMediaSetting
+import com.waenhancer.ui.components.WaexProChip
+import com.waenhancer.ui.navigation.LocalIsPro
+import com.waenhancer.ui.navigation.LocalOnActivatePro
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -77,7 +82,8 @@ data class PreservedMessage(
     val text: String,
     val timestamp: String,
     val isFromMe: Boolean = false,
-    val senderName: String? = null
+    val senderName: String? = null,
+    val attachment: VaultMedia.Viewer? = null
 )
 
 data class PreservedChat(
@@ -104,9 +110,12 @@ fun DeletedMessagesVaultScreen() {
     val typography = WaexTheme.typography
     val radius = WaexTheme.radius
 
-    var isFeatureEnabled by remember {
+    var isFeatureEnabled by remember(preferenceManager) {
         mutableStateOf(preferenceManager.getBoolean("preserve_delete_for_me", false))
     }
+
+    val pro = LocalIsPro.current
+    val activate = LocalOnActivatePro.current
 
     var selectedTab by remember { mutableStateOf("individuals") } // "individuals" | "groups"
     var activeChatDetails by remember { mutableStateOf<PreservedChat?>(null) }
@@ -116,15 +125,30 @@ fun DeletedMessagesVaultScreen() {
 
     // Refresh after returning from WhatsApp. This also updates the currently open chat detail,
     // so users never need to navigate back to the vault list to see newly preserved messages.
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, preferenceManager) {
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val refresh = Runnable { refreshTrigger++ }
+        val store = PreservedMessageStore.getInstance(context)
+        val listener = Runnable {
+            handler.removeCallbacks(refresh)
+            handler.postDelayed(refresh, 150L)
+        }
+        store.addChangeListener(listener)
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshTrigger++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isFeatureEnabled = preferenceManager.getBoolean("preserve_delete_for_me", false)
+                refreshTrigger++
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            store.removeChangeListener(listener)
+            handler.removeCallbacks(refresh)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
-    LaunchedEffect(refreshTrigger) {
+    LaunchedEffect(refreshTrigger, pro) {
         val loadedList = withContext(Dispatchers.IO) { loadRealPreservedChats(context) }
         preservedChats.clear()
         preservedChats.addAll(loadedList)
@@ -174,8 +198,13 @@ fun DeletedMessagesVaultScreen() {
                                 StitchSwitch(
                                     checked = isFeatureEnabled,
                                     onCheckedChange = { checked ->
-                                        isFeatureEnabled = checked
-                                        preferenceManager.putBoolean("preserve_delete_for_me", checked)
+                                        val key = "preserve_delete_for_me"
+                                        if (preferenceManager.putBooleans(mapOf(key to checked))) {
+                                            isFeatureEnabled = preferenceManager.getBoolean(key, false)
+                                        } else {
+                                            android.widget.Toast.makeText(context, R.string.waex_ui_unable_to_save_setting,
+                                                android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 )
                             }
@@ -189,6 +218,26 @@ fun DeletedMessagesVaultScreen() {
                         .fillMaxSize()
                         .padding(paddingValues)
                 ) {
+                    if (isFeatureEnabled) item {
+                        VaultMediaSetting(
+                            pro = pro, refresh = refreshTrigger, activate = activate,
+                            read = { preferenceManager.getBoolean(it, false) },
+                            write = { key, value ->
+                                preferenceManager.putBooleans(mapOf(key to value)).also { saved ->
+                                    if (!saved) android.widget.Toast.makeText(context,
+                                        R.string.waex_ui_unable_to_save_setting,
+                                        android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            title = typography.bodyMd.copy(color = colors.onSurface),
+                            description = typography.labelSm.copy(color = colors.onSurfaceVariant),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = spacing.pageMargin, vertical = 8.dp),
+                            badge = { WaexProChip(isUnlocked = it) },
+                            toggle = { checked, enabled, change ->
+                                StitchSwitch(checked = checked, enabled = enabled, onCheckedChange = change)
+                            }
+                        )
+                    }
                     // Filter Selector (Individuals vs Groups)
                     item {
                         Row(
@@ -288,6 +337,7 @@ private fun loadRealPreservedChats(context: Context): List<PreservedChat> {
     val chatNamesMap = mutableMapOf<String, String>()
     val chatGroupMap = mutableMapOf<String, Boolean>()
 
+    val media = VaultMedia.index(context)
     for (rec in records) {
         val jid = if (rec.jid.isNullOrEmpty()) UiText.get(R.string.waex_ui_unknown, "Unknown") else rec.jid
         val dateTimeStr = if (rec.timestamp > 0) {
@@ -299,6 +349,7 @@ private fun loadRealPreservedChats(context: Context): List<PreservedChat> {
             // SQLite permits several NULL logical IDs even under a UNIQUE key.
             // Use the physical row identity so each preserved message can render.
             id = rec.storageId.toString(),
+            attachment = media?.find(rec.jid, rec.id, rec.isFromMe, rec.text),
             text = rec.text.ifBlank { UiText.get(R.string.waex_ui_preserved_message, "Preserved message") },
             timestamp = dateTimeStr,
             isFromMe = rec.isFromMe,

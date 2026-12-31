@@ -48,6 +48,7 @@ import com.waenhancer.ui.designsystem.WaexIcons
 import com.waenhancer.ui.components.WaexSwitchPreference
 import com.waenhancer.ui.designsystem.WaexTheme
 import com.waenhancer.ui.navigation.ContactPrivacy
+import com.waenhancer.ui.navigation.LocalWaexPreferenceManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.TextButton
@@ -63,6 +64,17 @@ fun PerContactPrivacyModal(
     val spacing = WaexTheme.spacing
     val typography = WaexTheme.typography
     val radius = WaexTheme.radius
+    val preferenceManager = LocalWaexPreferenceManager.current
+
+    // The live global value a rule follows while this contact has no explicit override,
+    // so the switch shows the global state instead of a hardcoded guess (and a save that
+    // leaves a switch at this value is not treated as an override).
+    fun globalDefaultFor(ruleKey: String): Boolean = when (ruleKey) {
+        "hide_seen" -> preferenceManager.getBoolean("hide_read_receipts", false)
+        "hide_typing", "hide_recording" -> preferenceManager.getBoolean("typing_privacy", false)
+        "anti_revoke" -> preferenceManager.getBoolean("anti_revoke", false)
+        else -> false
+    }
 
     var selectedScope by remember { mutableStateOf(contact?.scope ?: "always") } // "always" | "scheduled" | "temporary"
     var startHour by remember { mutableStateOf(contact?.startHour ?: 9) }
@@ -80,10 +92,10 @@ fun PerContactPrivacyModal(
 
     val rulesState = remember {
         mutableStateMapOf(
-            "hide_seen" to (contact?.hideSeen ?: false),
-            "hide_typing" to (contact?.hideTyping ?: true),
-            "hide_recording" to (contact?.hideRecording ?: false),
-            "anti_revoke" to (contact?.antiRevoke ?: true),
+            "hide_seen" to (contact?.hideSeen ?: globalDefaultFor("hide_seen")),
+            "hide_typing" to (contact?.hideTyping ?: globalDefaultFor("hide_typing")),
+            "hide_recording" to (contact?.hideRecording ?: globalDefaultFor("hide_recording")),
+            "anti_revoke" to (contact?.antiRevoke ?: globalDefaultFor("anti_revoke")),
             "freeze_lastseen" to (contact?.freezeLastSeen ?: false)
         )
     }
@@ -418,12 +430,18 @@ fun PerContactPrivacyModal(
             Button(
                 onClick = {
                     if (contact != null && onSave != null) {
+                        // A switch left at the live global value is not an override: save it
+                        // as null so this contact keeps following the global switch.
+                        fun overrideOrNull(ruleKey: String, current: Boolean?): Boolean? {
+                            val value = rulesState[ruleKey] ?: current
+                            return if (value == globalDefaultFor(ruleKey)) null else value
+                        }
                         onSave(
                             contact.copy(
-                                hideSeen = rulesState["hide_seen"] ?: contact.hideSeen,
-                                hideTyping = rulesState["hide_typing"] ?: contact.hideTyping,
-                                hideRecording = rulesState["hide_recording"] ?: contact.hideRecording,
-                                antiRevoke = rulesState["anti_revoke"] ?: contact.antiRevoke,
+                                hideSeen = overrideOrNull("hide_seen", contact.hideSeen),
+                                hideTyping = overrideOrNull("hide_typing", contact.hideTyping),
+                                hideRecording = overrideOrNull("hide_recording", contact.hideRecording),
+                                antiRevoke = overrideOrNull("anti_revoke", contact.antiRevoke),
                                 freezeLastSeen = rulesState["freeze_lastseen"] ?: contact.freezeLastSeen,
                                 scope = selectedScope,
                                 startHour = startHour,

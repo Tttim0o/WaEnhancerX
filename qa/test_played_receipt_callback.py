@@ -18,7 +18,7 @@ CASES = (
     "field_absent_options_off", "field_unreadable_options_off", "null_message_with_privacy",
     "mixed_incompatible_on", "mixed_incompatible_options_off", "mixed_known_unknown", "other_negative_type",
 )
-DEXKIT_SHA256 = "195979d9576ba6d68a1c60bdd3e38cd3aed068d4e0c5c6c99caa50bc25fcb9f1"
+DEXKIT_SHA256 = "34a8c16d548aa7d8562128f4d2293cec4e0f9896bb1f46224dcd532e878900f5"
 
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()

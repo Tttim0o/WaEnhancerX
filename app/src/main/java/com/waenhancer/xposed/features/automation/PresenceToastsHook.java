@@ -334,7 +334,13 @@ public class PresenceToastsHook extends BaseFeature {
 
     public static void showDeletedMessageToast(Context context, SharedPreferences prefs,
                                                String senderJid, Handler handler) {
-        showDeletedToast(context, prefs, senderJid, handler, "message");
+        showDeletedMessageToast(context, prefs, senderJid, handler, false);
+    }
+
+    public static void showDeletedMessageToast(Context context, SharedPreferences prefs,
+                                               String senderJid, Handler handler, boolean isGroup) {
+        showDeletedToast(context, prefs, senderJid, handler,
+                isGroup ? "group" : "private");
     }
 
     public static void showDeletedStatusToast(Context context, SharedPreferences prefs,
@@ -342,11 +348,24 @@ public class PresenceToastsHook extends BaseFeature {
         showDeletedToast(context, prefs, senderJid, handler, "status");
     }
 
+    /**
+     * Each chat kind (private, group, status) has its own toggle, falling back to the
+     * legacy combined "toastdeleted" switch when the kind-specific preference was never
+     * set, so existing users who already enabled it keep seeing toasts everywhere.
+     */
+    private static boolean isDeletedToastEnabled(SharedPreferences prefs, String subject) {
+        boolean legacyDefault = prefs.getBoolean("toastdeleted", false);
+        switch (subject) {
+            case "group": return prefs.getBoolean("toastdeleted_group", legacyDefault);
+            case "status": return prefs.getBoolean("toastdeleted_status", legacyDefault);
+            default: return prefs.getBoolean("toastdeleted_private", legacyDefault);
+        }
+    }
+
     private static void showDeletedToast(Context context, SharedPreferences prefs,
                                          String senderJid, Handler handler, String subject) {
         if (context == null || prefs == null || handler == null) return;
-        boolean enabled = prefs.getBoolean("toastdeleted", false);
-        if (!enabled) return;
+        if (!isDeletedToastEnabled(prefs, subject)) return;
 
         String key = (senderJid != null ? senderJid : "unknown") + "_deleted_" + subject;
         long now = System.currentTimeMillis();

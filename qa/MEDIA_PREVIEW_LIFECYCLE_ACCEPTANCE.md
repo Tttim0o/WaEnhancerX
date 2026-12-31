@@ -16,7 +16,7 @@ Use JDK 17+, a complete Kotlin distribution, Python and Maven, or provide existi
 
 ```sh
 python3 qa/android_media_preview_test.py --out /tmp/waex-preview
-python3 qa/mutate_media_preview_lifecycle.py --out /tmp/waex-preview-controls --deps /tmp/waex-preview/deps --dexkit-jar /tmp/waex-preview/public-apis/dexkit-2.2.0.jar --http-api-jar /tmp/waex-preview/public-apis/okhttp-4.12.0.jar
+python3 qa/mutate_media_preview_lifecycle.py --out /tmp/waex-preview-controls --deps /tmp/waex-preview/deps --dexkit-jar /tmp/waex-preview/public-apis/dexkit-2.3.1.jar --http-api-jar /tmp/waex-preview/public-apis/okhttp-4.12.0.jar
 ```
 
 `--sdk-jars` selects instrumented offline API24/28/34 JARs. The runner verifies the DexKit/OkHttp pins and records source/dependency hashes. The mutation driver retains the existing five deliberate regressions; compilation failures never count as behavioral detections. Historical runs of that driver are not relabeled as current integration results.

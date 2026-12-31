@@ -70,6 +70,7 @@ class WaexPreferenceManager(val data: MutableMap<String, Any> = linkedMapOf()) {
     val all: Map<String, Any>? get() = data
     fun getString(key: String, default: String?): String? = data[key] as? String ?: default
     fun putString(key: String, value: String) { writes++; data[key] = value }
+    fun remove(key: String) { writes++; data.remove(key) }
 }
 object ContactNameResolver {
     fun resolveName(context: Context, jid: String, stored: String, phone: String) = stored

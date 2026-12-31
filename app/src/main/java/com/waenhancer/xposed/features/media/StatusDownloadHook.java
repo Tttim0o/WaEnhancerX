@@ -144,7 +144,7 @@ public class StatusDownloadHook extends BaseFeature {
                 XposedBridge.log(TAG + " findStatusListField failed: " + t.getClass().getSimpleName());
             }
             try {
-                currentStatusIndexField = findCurrentStatusIndexField(bridge, statusBaseFragClass);
+                currentStatusIndexField = findCurrentStatusIndexField(bridge, statusBaseFragClass, classLoader);
             } catch (Throwable t) {
                 XposedBridge.log(TAG + " findCurrentStatusIndexField failed: " + t.getClass().getSimpleName());
             }
@@ -234,6 +234,11 @@ public class StatusDownloadHook extends BaseFeature {
             }
         }
 
+        // The contact-menu resource is shared with the chat overflow on some builds.
+        if (targetFragment == null) {
+            Activity current = ActivityTracker.getCurrentActivity();
+            if (current == null || !current.getClass().getName().contains("StatusPlayback")) return;
+        }
         final Object capturedContext = targetFragment != null ? targetFragment : param.thisObject;
         if (menu != null) {
             injectDownloadMenuItem(menu, capturedContext);
@@ -888,9 +893,9 @@ public class StatusDownloadHook extends BaseFeature {
         return null;
     }
 
-    private Field findCurrentStatusIndexField(
+    public static Field findCurrentStatusIndexField(
             DexKitBridge bridge,
-            Class<?> statusBaseFragmentClass
+            Class<?> statusBaseFragmentClass, ClassLoader classLoader
     ) {
         if (bridge == null) return null;
         try {

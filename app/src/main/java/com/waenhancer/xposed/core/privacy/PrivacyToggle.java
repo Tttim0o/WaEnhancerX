@@ -43,6 +43,14 @@ public enum PrivacyToggle {
             false,
             keys()),
 
+    /** Outgoing typing presence is sent as a voice-note recording presence. */
+    TYPING_AS_RECORDING(
+            keys("typing_as_recording"),
+            "typing_as_recording",
+            keys(),
+            false,
+            keys()),
+
     HIDE_TYPING(
             keys("typing_privacy", "hide_typing", "ghostmode_t"),
             "hide_typing",

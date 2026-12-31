@@ -85,6 +85,9 @@ class SeenTraceHook(
             onReceiptChanged(jid, messageId, type, sent)
         }
 
+        ConversationRowBinding.onRefresh(context, classLoader) { row, message ->
+            if (isEnabled(PREF_KEY, false)) bindRow(row, message)
+        }
         hookConversationAdapter()
         hookSelectionMenu()
         if (DEBUG) XposedBridge.log("$TAG installed (seen_trace on)")
@@ -111,12 +114,16 @@ class SeenTraceHook(
                             if (!isEnabled(PREF_KEY, false)) return
                             val activeAdapter = p.thisObject as? ListAdapter ?: return
                             val row = p.result as? ViewGroup ?: return
+                            ConversationRowBinding.message(row)?.let {
+                                bindRow(row, it)
+                                return
+                            }
                             val item = try {
                                 activeAdapter.getItem(p.args[0] as Int)
                             } catch (t: Throwable) {
                                 HookErrors.swallowed(TAG, t); return
                             }
-                            val message = unwrapMessage(item) ?: return
+                            val message = unwrapMessage(item) ?: return clearRow(row)
                             bindRow(row, message)
                         }
                     })
@@ -138,7 +145,7 @@ class SeenTraceHook(
         val handler = object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 try {
-                    injectSelectionItem(param.thisObject, param.args)
+                    if (!param.hasThrowable()) injectSelectionItem(param.thisObject, param.args)
                 } catch (t: Throwable) {
                     HookErrors.swallowed(TAG, t)
                 }
@@ -164,7 +171,7 @@ class SeenTraceHook(
      */
     private fun findActionModeCallbackMethods(): List<java.lang.reflect.Method> {
         val result = DexSearchEngine.getInstance().findMethodsWithCache(
-            context, classLoader, "waex_seen_trace_actionmode_cb_v1"
+            context, classLoader, "waex_seen_trace_actionmode_cb_v2"
         ) { bridge, loader ->
             val out = ArrayList<java.lang.reflect.Method>()
             for (data in bridge.findMethod(FindMethod.create().matcher(
@@ -172,7 +179,13 @@ class SeenTraceHook(
             ))) {
                 if (!data.paramTypeNames.contains("android.view.Menu")) continue
                 try {
-                    out.add(data.getMethodInstance(loader))
+                    val method = data.getMethodInstance(loader)
+                    val owner = method.parameterTypes.singleOrNull { it != Menu::class.java } ?: continue
+                    // Activity panel callbacks also take a Menu and return boolean. Require
+                    // an action mode capable of providing the menu, including AppCompat.
+                    if (!owner.isPrimitive && !Modifier.isStatic(method.modifiers) &&
+                        owner.methods.any { it.parameterTypes.isEmpty() && Menu::class.java.isAssignableFrom(it.returnType) }
+                    ) out.add(method)
                 } catch (t: Throwable) {
                     HookErrors.swallowed(TAG, t)
                 }
@@ -193,15 +206,15 @@ class SeenTraceHook(
         if (!activity.javaClass.simpleName.contains("Conversation")) return
 
         val menu = args.firstOrNull { it is Menu } as? Menu ?: return
-        val mode = args.firstOrNull { it != null && it !is Menu }
+        val mode = args.firstOrNull { it != null && it !is Menu } ?: return
+        if (mode is android.view.ActionMode && mode.menu !== menu) return
         // The selection lives on the callback (or the mode). An empty result means this is some
         // other action mode (text selection, media) — leave it alone.
         val selected = selectedMessages(callback, mode)
         if (DEBUG) debugSelection("inject", callback, mode, selected)
-        if (selected.isEmpty()) return
-        if (menu.findItem(MENU_SEND_SEEN) != null) return
+        if (!ChatReceiptMenu.needsSelectionAction(menu, selected.isNotEmpty())) return
 
-        val item = menu.add(0, MENU_SEND_SEEN, 0, UiText.get(R.string.waex_ui_send_blue_tick, "Send blue tick"))
+        val item = menu.add(0, ChatReceiptMenu.SELECTED, 0, UiText.get(R.string.waex_ui_send_blue_tick, "Send blue tick"))
         val icon = MenuIconLoader.load(context, "ic_waex_mark_read")
         if (icon != null) {
             item.icon = icon
@@ -242,12 +255,16 @@ class SeenTraceHook(
                 val result = BlueOnReplyHook.sendReadReceiptsForIds(chat, ids)
                 if (result < 0) blocked = true else sent += result
             }
+            val pending = sent == 0 && byChat.any { (chat, ids) ->
+                ids.any { cachedState(chat, it, HideSeenStore.TYPE_READ) == false }
+            }
             val sentFinal = sent
             val blockedFinal = blocked
             uiHandler.post {
                 val text = when {
-                    sentFinal > 0 -> UiText.get(R.string.waex_ui_blue_tick_sent, "Blue ticks sent")
+                    sentFinal > 0 -> UiText.get(R.string.sending_read_blue_tick, "Sending blue ticks…")
                     blockedFinal -> UiText.get(R.string.waex_ui_hide_delivered_receipts, "Hide Delivered Receipts")
+                    pending -> UiText.get(R.string.waex_ui_receipt_pending, "Read receipts still pending. Try again.")
                     else -> UiText.get(R.string.waex_ui_no_hidden_read_receipt_to_send, "No hidden read receipt to send")
                 }
                 toast(activity, text)
@@ -504,11 +521,13 @@ class SeenTraceHook(
             val lp = ViewGroup.MarginLayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.marginStart = dp(context, 3f)
+            lp.marginEnd = dp(context, 3f)
             layoutParams = lp
             if (this@apply.parent == null) {
                 if (wrapper is LinearLayout) wrapper.gravity = wrapper.gravity or Gravity.CENTER_VERTICAL
-                wrapper.addView(this)
+                // Keep the indicator inside the visible edge even when Message Source
+                // adds a device emoji to a single-line timestamp.
+                wrapper.addView(this, if (wrapper is LinearLayout) 0 else -1)
             }
         }
     }
@@ -518,8 +537,8 @@ class SeenTraceHook(
 
     private fun dateWrapper(row: ViewGroup): ViewGroup? {
         resolveIds(row.context)
-        if (dateWrapperId > 0) return row.findViewById(dateWrapperId) as? ViewGroup
-        return null
+        if (dateWrapperId > 0) (row.findViewById<View>(dateWrapperId) as? ViewGroup)?.let { return it }
+        return if (dateId > 0) row.findViewById<View>(dateId)?.parent as? LinearLayout else null
     }
 
     private fun playIcon(row: ViewGroup): ImageView? {
@@ -532,6 +551,7 @@ class SeenTraceHook(
         if (idsResolved) return
         val res = ctx.resources
         val pkg = ctx.packageName
+        dateId = res.getIdentifier("date", "id", pkg)
         dateWrapperId = res.getIdentifier("date_wrapper", "id", pkg)
         playIconId = res.getIdentifier("view_once_control_icon", "id", pkg)
         idsResolved = true
@@ -556,14 +576,19 @@ class SeenTraceHook(
                 val read = HashMap<String, Boolean>()
                 val played = HashMap<String, Boolean>()
                 // A chat can appear under both its phone and LID identity in the ledger.
-                for (alias in WaJid.aliases(context, jid)) {
+                val aliases = WaJid.aliases(context, jid)
+                synchronized(CACHE_LOCK) {
+                    val cache = jidCache.get(jid) ?: JidCache().also { jidCache.put(jid, it) }
+                    cache.aliases = aliases.toSet()
+                }
+                for (alias in aliases) {
                     fill(read, alias, HideSeenStore.TYPE_READ)
                     fill(played, alias, HideSeenStore.TYPE_PLAYED)
                 }
                 synchronized(CACHE_LOCK) {
                     val cache = jidCache.get(jid) ?: JidCache().also { jidCache.put(jid, it) }
-                    read.forEach { (k, v) -> cache.read[k] = v }
-                    played.forEach { (k, v) -> cache.played[k] = v }
+                    read.forEach { (k, v) -> cache.read.putIfAbsent(k, v) }
+                    played.forEach { (k, v) -> cache.played.putIfAbsent(k, v) }
                 }
                 loadedJids[jid] = true
                 requestRefresh()
@@ -587,7 +612,12 @@ class SeenTraceHook(
         synchronized(CACHE_LOCK) {
             val cache = jidCache.get(jid) ?: JidCache().also { jidCache.put(jid, it) }
             if (type == HideSeenStore.TYPE_PLAYED) cache.played[messageId] = sent
-            else cache.read[messageId] = sent
+            else {
+                cache.read[messageId] = sent
+                for (entry in jidCache.snapshot().values) {
+                    if (jid in entry.aliases) entry.read[messageId] = sent
+                }
+            }
         }
         if (type != HideSeenStore.TYPE_READ) {
             // Media play state has no single owning view registered; a rebind on scroll picks it up.
@@ -597,12 +627,17 @@ class SeenTraceHook(
         uiHandler.post {
             val dot = ref.get() ?: return@post
             if (messageId == XposedHelpers.getAdditionalInstanceField(dot, FIELD_MSG_ID)) {
-                applyRead(dot, sent)
+                val boundChat = XposedHelpers.getAdditionalInstanceField(dot, FIELD_JID) as? String ?: return@post
+                applyRead(dot, cachedState(boundChat, messageId, HideSeenStore.TYPE_READ))
             }
         }
     }
 
     private fun registerDot(messageId: String, dot: TextView) {
+        if (dotRegistry.size >= 1024) {
+            dotRegistry.entries.removeIf { it.value.get() == null }
+            if (dotRegistry.size >= 1024) dotRegistry.keys.firstOrNull()?.let { dotRegistry.remove(it) }
+        }
         dotRegistry[messageId] = WeakReference(dot)
     }
 
@@ -690,7 +725,7 @@ class SeenTraceHook(
         private const val TAG = "SeenTraceHook"
         private const val DEBUG = false
 
-        private const val DOT_TAG = "waex_seen_trace"
+        const val DOT_TAG = "waex_seen_trace"
         private const val DOT_GLYPH = "●" // ●
         private const val FIELD_MSG_ID = "waex_seen_trace_msg_id"
         private const val FIELD_JID = "waex_seen_trace_jid"
@@ -701,12 +736,11 @@ class SeenTraceHook(
         private const val JID_CACHE_SIZE = 24
         private const val REFRESH_DEBOUNCE_MS = 80L
 
-        // Stable, unlikely-to-collide id for our selection-menu item.
-        private const val MENU_SEND_SEEN = 0x7EAE0013
         private const val MAX_SCAN_DEPTH = 4
         private const val SELECTION_SANITY_CAP = 100
 
         @Volatile private var idsResolved = false
+        @Volatile private var dateId = 0
         @Volatile private var dateWrapperId = 0
         @Volatile private var playIconId = 0
 
@@ -735,6 +769,7 @@ class SeenTraceHook(
     }
 
     private class JidCache {
+        var aliases: Set<String> = emptySet()
         val read = HashMap<String, Boolean>()
         val played = HashMap<String, Boolean>()
     }

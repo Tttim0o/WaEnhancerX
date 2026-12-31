@@ -5,6 +5,9 @@ import com.waenhancer.utils.UiText
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import com.waenhancer.licensing.features.vault.VaultAttachment
+import com.waenhancer.licensing.features.vault.VaultPlaybackHost
+import com.waenhancer.ui.navigation.LocalIsPro
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,15 +138,17 @@ fun PreservedChatDetailsScreen(
         },
         containerColor = if (colors.isLight) Color(0xFFF5F1EB) else Color(0xFF0A1014) // chat wallpaper base
     ) { paddingValues ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(chat.messages, key = { it.id }) { message ->
-                PreservedMessageBubble(message = message, isGroup = chat.isGroup)
+        VaultPlaybackHost(LocalIsPro.current) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(chat.messages, key = { it.id }) { message ->
+                    PreservedMessageBubble(message = message, isGroup = chat.isGroup)
+                }
             }
         }
     }
@@ -162,6 +167,9 @@ private fun PreservedMessageBubble(
     val isDark = colors.isDark
 
     val isSent = message.isFromMe
+    val attachment = message.attachment?.takeIf { LocalIsPro.current }
+    val compact = attachment?.compact == true
+    val audio = attachment?.isAudio == true
 
     // WhatsApp design spec: outgoing #D9FDD3 / #144D37, incoming white / #20272B.
     val bubbleColor = when {
@@ -194,18 +202,22 @@ private fun PreservedMessageBubble(
     ) {
         Surface(
             shape = bubbleShape,
-            color = bubbleColor,
+            color = if (compact) Color.Transparent else bubbleColor,
             shadowElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth(0.88f)
+            modifier = when {
+                compact -> Modifier.width(232.dp)
+                audio -> Modifier.width(276.dp)
+                else -> Modifier.fillMaxWidth(0.88f)
+            }
         ) {
             Column(
                 modifier = Modifier.padding(
                     start = if (isSent) 12.dp else 12.dp + 6.5.dp,
                     end = if (isSent) 12.dp + 6.5.dp else 12.dp,
-                    top = 8.dp,
-                    bottom = 8.dp
+                    top = if (audio) 2.dp else 8.dp,
+                    bottom = if (audio) 5.dp else 8.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(if (audio) 0.dp else 4.dp)
             ) {
                 // In group received messages, show sender name if available
                 if (isGroup && !isSent) {
@@ -219,14 +231,17 @@ private fun PreservedMessageBubble(
                     )
                 }
 
-                // Message Text
-                Text(
-                    text = message.text,
-                    style = typography.bodyMd,
-                    color = textColor,
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp
-                )
+                if (attachment != null) VaultAttachment(attachment, textColor, timestampColor)
+                val caption = if (attachment == null) message.text else attachment.caption(message.text)
+                if (!caption.isNullOrBlank()) {
+                    Text(
+                        text = caption,
+                        style = typography.bodyMd,
+                        color = textColor,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp
+                    )
+                }
 
                 // Timestamp
                 Row(
@@ -236,6 +251,8 @@ private fun PreservedMessageBubble(
                 ) {
                     Text(
                         text = message.timestamp,
+                        modifier = if (compact) Modifier.background(bubbleColor, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp) else Modifier,
                         style = typography.labelSm,
                         color = timestampColor,
                         fontSize = 11.sp

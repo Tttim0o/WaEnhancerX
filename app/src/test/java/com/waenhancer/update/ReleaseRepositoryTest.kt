@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class ReleaseRepositoryTest {
@@ -24,6 +25,44 @@ class ReleaseRepositoryTest {
             "https://github.com/another-owner/another-repo/releases/download/2.0.3/WaEnhancerX-v2.0.3_release.apk"
         ))
         assertFalse(ReleaseRepository.isAllowedAssetUrl("https://waex.mubashar.dev/update.apk"))
+    }
+
+    @Test
+    fun `nightly fetch uses the canonical repository`() {
+        // A fork's test build reads every channel from the fork (-PUPDATE_REPOSITORY).
+        assumeTrue(ReleaseRepository.FORK_REPOSITORY == null)
+        assertEquals("https://github.com/WaEnhancerX/WaEnhancer/releases", ReleaseRepository.RELEASES_URL)
+        for (channel in listOf(UpdateChannel.STABLE, UpdateChannel.BETA)) {
+            assertEquals("Xposed-Modules-Repo/com.waenhancer", ReleaseRepository.CHANNEL_REPOSITORIES[channel])
+        }
+        assertEquals("WaEnhancerX/WaEnhancer", ReleaseRepository.CHANNEL_REPOSITORIES[UpdateChannel.NIGHTLY])
+        assertEquals(
+            "https://raw.githubusercontent.com/WaEnhancerX/WaEnhancer/release-index/",
+            ReleaseRepository.INDEX_BASE_URL
+        )
+    }
+
+    @Test
+    fun `nightly release URLs accept canonical and previously cached paths`() {
+        val tag = "2.1.0-nightly.12"
+        for (repo in listOf("WaEnhancerX/WaEnhancer", "WaEnhancerX/WaEnhancerX")) {
+            val base = "https://github.com/$repo/releases"
+            assertTrue(ReleaseRepository.isAllowedReleasePageUrl("$base/tag/$tag"))
+            assertTrue(ReleaseRepository.isAllowedAssetUrl("$base/download/$tag/WaEnhancerX-v${tag}_release.apk"))
+        }
+    }
+
+    @Test
+    fun `nightly release URLs reject lookalike repositories and insecure transport`() {
+        val tag = "2.1.0-nightly.12"
+        for (base in listOf(
+            "https://github.com/WaEnhancerX/WaEnhancer-fork/releases",
+            "https://github.example/WaEnhancerX/WaEnhancer/releases",
+            "http://github.com/WaEnhancerX/WaEnhancer/releases"
+        )) {
+            assertFalse(ReleaseRepository.isAllowedReleasePageUrl("$base/tag/$tag"))
+            assertFalse(ReleaseRepository.isAllowedAssetUrl("$base/download/$tag/WaEnhancerX-v${tag}_release.apk"))
+        }
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.waenhancer.xposed.features.privacy;
 
 import com.waenhancer.app.R;
+import com.waenhancer.xposed.features.conversation.ChatReceiptMenu;
 import com.waenhancer.utils.UiText;
 
 import android.content.Context;
@@ -74,8 +75,6 @@ public class BlueOnReplyHook extends BaseFeature {
     private static volatile Method enqueueJobMethod;
     private static volatile Class<?> managerClass;
     private static volatile Object jobManager;
-    private static volatile Context appContext;
-    private static final int MENU_SEND_BLUE_TICK = 0x7EAE0012;
     private static final Map<String, ReadJobRecipe> PENDING_STATUS_RECEIPTS = new LinkedHashMap<>();
     // Status player wrappers do not always retain the MessageKey. Keep the most recently
     // suppressed host job as the playback-order fallback; the host creates it for the
@@ -108,7 +107,6 @@ public class BlueOnReplyHook extends BaseFeature {
 
     public BlueOnReplyHook(@NonNull Context context, @NonNull ClassLoader classLoader, @NonNull SharedPreferences prefs) {
         super(context, classLoader, prefs);
-        appContext = context.getApplicationContext();
     }
 
     @Override
@@ -294,8 +292,6 @@ public class BlueOnReplyHook extends BaseFeature {
             if (accepted) return;
             accepted = true;
             PENDING_JOBS.remove(recipient, original);
-            Context context = appContext;
-            if (context != null) UnsentReadLedger.markSent(context, recipient, idsOf(original));
             if (vetoed) restoreRecipe();
         }
 
@@ -309,8 +305,6 @@ public class BlueOnReplyHook extends BaseFeature {
 
         private void restoreRecipe() {
             PENDING_JOBS.add(recipient, retryRecipe);
-            Context context = appContext;
-            if (context != null) UnsentReadLedger.markOwed(context, recipient, idsOf(original));
         }
     }
 
@@ -365,7 +359,7 @@ public class BlueOnReplyHook extends BaseFeature {
     public static void recordObservedReceipt(String jid, Object typedJid,
                                              String messageId) {
         String key = canonicalJid(jid);
-        if (key == null || typedJid == null || messageId == null || messageId.isEmpty()) return;
+        if (key == null || key.endsWith("@g.us") || typedJid == null || messageId == null || messageId.isEmpty()) return;
         Constructor<?> ctor = sendReadConstructor;
         // Blue-on-reply / the manual button are not installed: the persistent ledger already
         // holds this message, so there is nothing to stage and nothing worth logging.
@@ -559,6 +553,7 @@ public class BlueOnReplyHook extends BaseFeature {
         int sent = 0;
         Set<String> covered = new HashSet<>();
         for (ReadJobRecipe recipe : PENDING_JOBS.snapshot(key)) {
+            if (covered.containsAll(idsOf(recipe))) continue;
             if (enqueueExplicit(key, recipe, enqueue, manager)) {
                 sent++;
                 covered.addAll(idsOf(recipe));
@@ -608,6 +603,7 @@ public class BlueOnReplyHook extends BaseFeature {
             if (onlyIds != null && !onlyIds.contains(row.messageId)) continue;
             boolean group = row.chat.endsWith("@g.us");
             if (group && row.participant == null) continue;
+            covered.add(row.messageId);
             batches.computeIfAbsent(row.chat + "\n" + (group ? row.participant : ""),
                     k -> new ArrayList<>()).add(row);
         }
@@ -757,13 +753,9 @@ public class BlueOnReplyHook extends BaseFeature {
 
     private void injectConversationMenuItem(Menu menu, Object conversation) {
         if (menu == null) return;
-        if (!isManualButtonEnabled()) {
-            menu.removeItem(MENU_SEND_BLUE_TICK);
-            return;
-        }
-        if (menu.findItem(MENU_SEND_BLUE_TICK) != null) return;
+        if (!ChatReceiptMenu.needsChatAction(menu, isManualButtonEnabled())) return;
 
-        MenuItem item = menu.add(Menu.NONE, MENU_SEND_BLUE_TICK, Menu.NONE, UiText.get(R.string.waex_ui_send_blue_tick, "Send blue tick"));
+        MenuItem item = menu.add(Menu.NONE, ChatReceiptMenu.CHAT, Menu.NONE, UiText.get(R.string.waex_ui_send_blue_tick, "Send blue tick"));
         Drawable icon = MenuIconLoader.load(context, "ic_waex_mark_read");
         if (icon == null) {
             int iconId = context.getResources().getIdentifier(
@@ -789,7 +781,9 @@ public class BlueOnReplyHook extends BaseFeature {
                             ? UiText.get(R.string.waex_ui_managed_by_ghost_mode, "Managed by Ghost Mode")
                             : UiText.get(R.string.waex_ui_hide_delivered_receipts, "Hide Delivered Receipts");
                 } else if (sent > 0) {
-                    text = UiText.get(R.string.waex_ui_blue_tick_sent, "Seen sent");
+                    text = UiText.get(R.string.sending_read_blue_tick, "Sending blue ticks…");
+                } else if (!PENDING_JOBS.snapshot(jid).isEmpty() || !UnsentReadLedger.owed(context, jid, 1).isEmpty()) {
+                    text = UiText.get(R.string.waex_ui_receipt_pending, "Read receipts still pending. Try again.");
                 } else {
                     text = UiText.get(R.string.waex_ui_no_hidden_read_receipt_to_send, "No hidden read receipt to send");
                 }

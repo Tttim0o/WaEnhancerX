@@ -20,12 +20,17 @@ public final class HookProviderIpc {
 
     private HookProviderIpc() {}
 
+    /** No provider was acquired, so no write could have reached the manager. */
+    public static final class ProviderUnavailableException extends IllegalArgumentException {
+        private ProviderUnavailableException() { super("Unknown URI " + URI); }
+    }
+
     public static Bundle call(Context context, String method, String arg, Bundle extras) {
         if (context == null) throw new NullPointerException("context == null");
         if (method == null) throw new NullPointerException("method == null");
         try (ContentProviderClient provider =
                      context.getContentResolver().acquireUnstableContentProviderClient(URI)) {
-            if (provider == null) throw new IllegalArgumentException("Unknown URI " + URI);
+            if (provider == null) throw new ProviderUnavailableException();
             return provider.call(method, arg, extras);
         } catch (RemoteException ignored) {
             // Like ContentResolver.call(), report Binder death as an unavailable response.

@@ -107,7 +107,7 @@ public final class ActualManualGrantChecks {
   LedgerJob ledgerJob=(LedgerJob)manager.accepted.get(1);
   ok(Arrays.equals(ledgerJob.ids,new String[]{"L2"}),"ledger send must skip IDs already sent by a session recipe");
   ok(ledgerJob.chat.raw.equals(PERSON),"ledger job addressed to the wrong chat");
-  ok(sentMarks.contains(PERSON+"/L2"),"accepted ledger job not marked sent");
+  ok(sentMarks.isEmpty(),"enqueue alone cleared a pending receipt");
   ok(token(ledgerJob)!=null&&grants.isAllowed(PERSON,"L2",now),"ledger job lacks its exact explicit grant");
   ok(manager.accepted.size()==2,"group row without its sender must stay owed, not be misaddressed");
   reset();owedRows.add(row(PERSON,null,"B1"));blockDelivery=true;

@@ -499,6 +499,7 @@
     <string name="waex_ui_no_custom_rules_yet" formatted="false">"No custom rules yet"</string>
     <string name="waex_ui_no_custom_version_rules_added_yet_tap" formatted="false">"No custom version rules added yet.\nTap \"Add Rule\" to select an unsupported app and automatically register its version branch."</string>
     <string name="waex_ui_no_filters_added" formatted="false">"No Filters Added"</string>
+    <string name="waex_ui_receipt_pending">Read receipts still pending. Try again.</string>
     <string name="waex_ui_no_hidden_read_receipt_to_send" formatted="false">"No hidden read receipt to send"</string>
     <string name="waex_ui_no_injected_hooks_matching_filter" formatted="false">"No injected hooks matching filter"</string>
     <string name="waex_ui_no_internet_connection" formatted="false">"No Internet Connection"</string>

@@ -59,45 +59,36 @@ class MinorFixesHook(
     }
 
     private fun ensureMlKitInitialized(activity: Activity) {
+        if (isMlKitInitialized) return
+        val app = activity.applicationContext
         synchronized(mlKitInitLock) {
             if (isMlKitInitialized) return
-
-            try {
-                val providerClass = Class.forName(
-                    ML_KIT_INIT_PROVIDER,
-                    true,
-                    activity.classLoader
-                )
-                val provider = providerClass.getDeclaredConstructor().newInstance() as ContentProvider
-                val providerInfo = try {
-                    activity.packageManager.getProviderInfo(
-                        ComponentName(activity.packageName, ML_KIT_INIT_PROVIDER),
-                        PackageManager.GET_META_DATA
-                    )
-                } catch (lookupError: Throwable) {
-                    XposedBridge.log("$TAG Provider metadata unavailable; initializing with runtime metadata: ${lookupError.message}")
-                    ProviderInfo().apply {
-                        name = ML_KIT_INIT_PROVIDER
-                        packageName = activity.packageName
-                        authority = "${activity.packageName}.mlkitinitprovider"
-                        applicationInfo = activity.applicationInfo
-                    }
-                }
-
-                provider.attachInfo(activity.applicationContext, providerInfo)
-                isMlKitInitialized = true
-            } catch (error: Throwable) {
-                val alreadyInitialized = generateSequence(error) { it.cause }
-                    .filterIsInstance<IllegalStateException>()
-                    .any { it.message?.contains("MlKitContext is already initialized") == true }
-
-                if (alreadyInitialized) {
-                    isMlKitInitialized = true
-                    return
-                }
-
-                XposedBridge.log("$TAG MlKitInitProvider initialization skipped or failed: ${error.message}")
-            }
+            val failure = runCatching {
+                val descriptor = descriptorFor(app)
+                val provider = activity.classLoader.loadClass(ML_KIT_INIT_PROVIDER)
+                    .asSubclass(ContentProvider::class.java).getDeclaredConstructor().newInstance()
+                provider.attachInfo(app, descriptor)
+            }.exceptionOrNull()
+            isMlKitInitialized = failure == null || initializedElsewhere(failure)
+            if (!isMlKitInitialized) XposedBridge.log("$TAG Provider unavailable: ${failure?.javaClass?.simpleName}")
         }
+    }
+
+    private fun descriptorFor(app: Context): ProviderInfo {
+        val component = ComponentName(app, ML_KIT_INIT_PROVIDER)
+        return runCatching {
+            app.packageManager.getProviderInfo(component, PackageManager.GET_META_DATA)
+        }.getOrNull() ?: ProviderInfo().also { entry ->
+            entry.applicationInfo = app.applicationInfo
+            entry.name = component.className
+            entry.packageName = component.packageName
+            entry.authority = component.packageName + ".mlkitinitprovider"
+        }
+    }
+
+    private tailrec fun initializedElsewhere(error: Throwable): Boolean {
+        if (error is IllegalStateException && error.message.orEmpty().contains("MlKitContext is already initialized"))
+            return true
+        return initializedElsewhere(error.cause ?: return false)
     }
 }
