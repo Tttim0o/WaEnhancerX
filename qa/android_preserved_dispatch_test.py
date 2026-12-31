@@ -422,6 +422,7 @@ public final class VaultMedia {
  public static Object filter(Context c,String key,Object value){return value;}
 }''',
         'com/waenhancer/licensing/LicenseManager.java':'package com.waenhancer.licensing;public class LicenseManager{public static String getProStatus(android.content.Context c){throw new AssertionError("License endpoint is outside fixture");}}',
+        'com/waenhancer/web/WebAdmin.java':'package com.waenhancer.web;public class WebAdmin{public static void onServerStarted(android.content.Context c,android.os.Bundle b){throw new AssertionError("Web endpoint is outside fixture");}public static boolean launch(android.content.Context c,android.os.Bundle b){throw new AssertionError("Web endpoint is outside fixture");}}',
         'com/waenhancer/update/UpdateCheckCoordinator.java':'package com.waenhancer.update;public class UpdateCheckCoordinator{public static final String TRIGGER_WHATSAPP="unused";public static void request(android.content.Context c,String s,boolean b){throw new AssertionError("Update endpoint is outside fixture");}}',
     }
     provider=(root/PKG/'xposed/bridge/HookProvider.java').read_text()
